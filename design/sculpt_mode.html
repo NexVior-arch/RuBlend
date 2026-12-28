@@ -1,0 +1,410 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RuBlend — Sculpt Mode</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#335FFF',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#002487',
+        'on-primary-container': '#DDE1FF',
+        'surface-viewport': '#111216',
+        'surface': '#1E1F23',
+        'on-surface': '#F1F0F5',
+        'surface-container': '#2F3034',
+        'surface-elevated': '#46464B',
+        'on-surface-variant': '#ABABB0',
+        'outline': '#5E5E63',
+        'outline-variant': '#46464B',
+        'axis-x': '#FF5449',
+        'axis-y': '#22C55E',
+        'axis-z': '#4269FF',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'touch': '48px',
+      },
+      fontFamily: {
+        'headline': ['"Mulish"', 'sans-serif'],
+        'title': ['"Mulish"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'panel-enter': '200ms',
+        'panel-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+        'panel-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'panel-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    input[type="range"] {
+      accent-color: #335FFF;
+    }
+  </style>
+</head>
+<body class="bg-surface-viewport text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-surface-viewport select-none" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Maximum Unobstructed 3D Sculpting Viewport -->
+    <canvas id="sculpt-viewport-canvas" class="absolute inset-0 w-full h-full block cursor-crosshair touch-none" aria-label="3D Sculpting Viewport"></canvas>
+
+    <!-- Compact Top Bar: Brand, Undo/Redo, Symmetry, Masking, Remesh -->
+    <header class="absolute top-md left-md right-md z-20 flex flex-wrap items-center justify-between gap-sm pointer-events-none">
+
+      <!-- Left: Brand, Mode, Undo/Redo, Mesh Density -->
+      <div class="pointer-events-auto flex items-center gap-xs p-xs bg-surface/90 backdrop-blur-md rounded-lg border border-outline-variant/40">
+        <div class="flex items-center gap-sm px-sm min-h-touch">
+          <img src="logo.png" alt="RuBlend Logo" class="w-9 h-9 rounded-md object-cover border border-outline-variant/40 shrink-0">
+          <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">RuBlend</span>
+        </div>
+
+        <div class="h-6 w-px bg-outline-variant/40" aria-hidden="true"></div>
+
+        <div class="min-h-touch px-sm rounded-md bg-surface-container text-on-surface border border-primary/60 flex items-center gap-xs">
+          <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">gesture</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Sculpt Mode</span>
+        </div>
+
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Undo" class="w-touch h-touch rounded-md text-on-surface hover:bg-surface-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">undo</span>
+        </button>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Redo" class="w-touch h-touch rounded-md text-on-surface hover:bg-surface-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-headline-sm" aria-hidden="true">redo</span>
+        </button>
+
+        <span data-design-text-token="mono-xs" class="hidden md:inline-block font-mono text-mono-xs text-on-surface-variant tabular-nums px-sm">248,640 Tris</span>
+      </div>
+
+      <!-- Right: Symmetry Toggles, Masking, Remesh -->
+      <div class="pointer-events-auto flex flex-wrap items-center gap-xs p-xs bg-surface/90 backdrop-blur-md rounded-lg border border-outline-variant/40">
+        <!-- Symmetry X Y Z -->
+        <div role="group" aria-label="Symmetry axes" class="flex items-center gap-xs bg-surface-viewport/60 p-xs rounded-md border border-outline-variant/30">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant px-xs">Sym</span>
+          <button type="button" data-sym="x" aria-pressed="true" class="sym-btn w-touch h-touch rounded bg-surface-container border border-primary text-on-surface flex items-center justify-center gap-xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-axis-x"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">X</span>
+          </button>
+          <button type="button" data-sym="y" aria-pressed="false" class="sym-btn w-touch h-touch rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center justify-center gap-xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-axis-y"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Y</span>
+          </button>
+          <button type="button" data-sym="z" aria-pressed="false" class="sym-btn w-touch h-touch rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center justify-center gap-xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-axis-z"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Z</span>
+          </button>
+        </div>
+
+        <!-- Masking -->
+        <button type="button" id="btn-mask" aria-pressed="false" class="min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated flex items-center gap-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">contrast</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Mask</span>
+        </button>
+
+        <button type="button" id="btn-clear-mask" class="min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Clear</span>
+        </button>
+
+        <div class="h-6 w-px bg-outline-variant/40" aria-hidden="true"></div>
+
+        <!-- Remesh -->
+        <button type="button" id="btn-remesh" class="min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated flex items-center gap-xs transition-colors duration-state-change active:scale-95">
+          <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">grid_on</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Remesh</span>
+        </button>
+      </div>
+
+    </header>
+
+    <!-- Left Brush Rail: Draw, Clay, Smooth, Grab, Crease, Inflate, Flatten -->
+    <aside aria-label="Sculpt brush rail" class="absolute left-md top-1/2 -translate-y-1/2 z-20 p-xs bg-surface/90 backdrop-blur-md rounded-lg border border-outline-variant/40 flex flex-col gap-xs w-36">
+      <button type="button" data-brush="Draw" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">brush</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Draw</span>
+      </button>
+      <button type="button" data-brush="Clay" aria-pressed="true" class="brush-btn min-h-touch px-sm rounded-md bg-primary text-on-primary flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">layers</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Clay</span>
+      </button>
+      <button type="button" data-brush="Smooth" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">blur_on</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Smooth</span>
+      </button>
+      <button type="button" data-brush="Grab" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">pan_tool_alt</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Grab</span>
+      </button>
+      <button type="button" data-brush="Crease" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">edit</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Crease</span>
+      </button>
+      <button type="button" data-brush="Inflate" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">open_in_full</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Inflate</span>
+      </button>
+      <button type="button" data-brush="Flatten" aria-pressed="false" class="brush-btn min-h-touch px-sm rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container flex items-center gap-sm transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">horizontal_rule</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Flatten</span>
+      </button>
+    </aside>
+
+    <!-- Bottom-Right Thumb-Reachable Radius & Strength Sliders -->
+    <section aria-label="Thumb brush controls" class="absolute bottom-md right-md z-20 w-72 bg-surface/90 backdrop-blur-md rounded-lg border border-outline-variant/40 p-md flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <span id="active-brush-label" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Clay Brush</span>
+        <button type="button" id="btn-invert-dir" aria-pressed="false" class="min-h-touch px-sm rounded bg-surface-container border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-xs">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">add</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Add</span>
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-xs">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Radius</span>
+          <span id="val-radius" data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface tabular-nums">44 px</span>
+        </div>
+        <input id="slider-radius" type="range" min="10" max="120" step="2" value="44" aria-label="Brush Radius" class="w-full h-2 bg-surface-viewport rounded-full cursor-pointer">
+      </div>
+
+      <div class="flex flex-col gap-xs">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Strength</span>
+          <span id="val-strength" data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface tabular-nums">0.65</span>
+        </div>
+        <input id="slider-strength" type="range" min="0.05" max="1.00" step="0.05" value="0.65" aria-label="Brush Strength" class="w-full h-2 bg-surface-viewport rounded-full cursor-pointer">
+      </div>
+    </section>
+
+    <!-- Toast -->
+    <div id="sculpt-toast" hidden class="fixed bottom-md left-1/2 -translate-x-1/2 z-30 px-lg py-sm bg-surface-container text-on-surface rounded-full border border-outline-variant/50 flex items-center gap-sm">
+      <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
+      <span id="sculpt-toast-text" data-design-text-token="label-md" class="font-label text-label-md">Voxel Remesh complete</span>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      var canvas = document.getElementById('sculpt-viewport-canvas');
+      var ctx = canvas.getContext('2d');
+      var brushRadius = 44;
+      var symX = true;
+      var maskActive = false;
+      var pointerX = 0;
+      var pointerY = 0;
+      var hasPointer = false;
+
+      function resize() {
+        var dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      function drawSculptMesh() {
+        var w = window.innerWidth;
+        var h = window.innerHeight;
+        ctx.clearRect(0, 0, w, h);
+
+        var cx = w * 0.5;
+        var cy = h * 0.5;
+        var r = Math.min(w, h) * 0.28;
+
+        // Clay matcap sphere/bust silhouette
+        var grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.1, cx, cy, r * 1.1);
+        grad.addColorStop(0, '#ABABB0');
+        grad.addColorStop(0.45, '#46464B');
+        grad.addColorStop(1, '#1E1F23');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - r * 0.08, r * 0.85, r * 1.05, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle sculpted brow/cheek contours
+        ctx.strokeStyle = 'rgba(241, 240, 245, 0.12)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - r * 0.22, r * 0.58, r * 0.22, 0, 0, Math.PI);
+        ctx.stroke();
+
+        // Optional Mask overlay
+        if (maskActive) {
+          ctx.fillStyle = 'rgba(17, 18, 22, 0.52)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy + r * 0.45, r * 0.65, r * 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Center X Symmetry Line
+        if (symX) {
+          ctx.strokeStyle = 'rgba(255, 84, 73, 0.35)';
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - r * 1.15);
+          ctx.lineTo(cx, cy + r * 1.05);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Live Brush Ring + Symmetry Mirror Ring
+        var bx = hasPointer ? pointerX : cx - 68;
+        var by = hasPointer ? pointerY : cy - 42;
+        ctx.strokeStyle = '#335FFF';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bx, by, brushRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (symX) {
+          var mirrorX = cx + (cx - bx);
+          ctx.strokeStyle = 'rgba(51, 95, 255, 0.55)';
+          ctx.beginPath();
+          ctx.arc(mirrorX, by, brushRadius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        requestAnimationFrame(drawSculptMesh);
+      }
+      requestAnimationFrame(drawSculptMesh);
+
+      canvas.addEventListener('pointermove', function (e) {
+        hasPointer = true;
+        pointerX = e.clientX;
+        pointerY = e.clientY;
+      });
+
+      // Brush selection
+      document.querySelectorAll('.brush-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.brush-btn').forEach(function (b) {
+            b.setAttribute('aria-pressed', 'false');
+            b.classList.remove('bg-primary', 'text-on-primary');
+            b.classList.add('text-on-surface-variant');
+          });
+          btn.setAttribute('aria-pressed', 'true');
+          btn.classList.add('bg-primary', 'text-on-primary');
+          btn.classList.remove('text-on-surface-variant');
+          document.getElementById('active-brush-label').textContent = btn.getAttribute('data-brush') + ' Brush';
+        });
+      });
+
+      // Symmetry toggles
+      document.querySelectorAll('.sym-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var active = btn.getAttribute('aria-pressed') === 'true';
+          btn.setAttribute('aria-pressed', String(!active));
+          if (!active) {
+            btn.classList.add('bg-surface-container', 'border', 'border-primary', 'text-on-surface');
+            btn.classList.remove('text-on-surface-variant');
+          } else {
+            btn.classList.remove('bg-surface-container', 'border', 'border-primary', 'text-on-surface');
+            btn.classList.add('text-on-surface-variant');
+          }
+          if (btn.getAttribute('data-sym') === 'x') symX = !active;
+        });
+      });
+
+      // Mask toggle
+      document.getElementById('btn-mask').addEventListener('click', function () {
+        maskActive = !maskActive;
+        this.setAttribute('aria-pressed', String(maskActive));
+        this.classList.toggle('border-primary', maskActive);
+      });
+      document.getElementById('btn-clear-mask').addEventListener('click', function () {
+        maskActive = false;
+        document.getElementById('btn-mask').setAttribute('aria-pressed', 'false');
+        document.getElementById('btn-mask').classList.remove('border-primary');
+      });
+
+      // Sliders
+      document.getElementById('slider-radius').addEventListener('input', function () {
+        brushRadius = parseInt(this.value, 10);
+        document.getElementById('val-radius').textContent = brushRadius + ' px';
+      });
+      document.getElementById('slider-strength').addEventListener('input', function () {
+        document.getElementById('val-strength').textContent = parseFloat(this.value).toFixed(2);
+      });
+
+      // Add/Subtract toggle
+      document.getElementById('btn-invert-dir').addEventListener('click', function () {
+        var sub = this.getAttribute('aria-pressed') === 'true';
+        this.setAttribute('aria-pressed', String(!sub));
+        this.querySelector('.material-symbols-outlined').textContent = !sub ? 'remove' : 'add';
+        this.querySelector('span:last-child').textContent = !sub ? 'Sub' : 'Add';
+      });
+
+      // Remesh toast
+      var toast = document.getElementById('sculpt-toast');
+      document.getElementById('btn-remesh').addEventListener('click', function () {
+        toast.removeAttribute('hidden');
+        setTimeout(function () { toast.setAttribute('hidden', ''); }, 2000);
+      });
+    })();
+  </script>
+
+
+</body></html>

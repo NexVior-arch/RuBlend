@@ -1,0 +1,316 @@
+const TYPES: [&str; 8] = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Sun", "Camera"];
+const UNDO_LIMIT: usize = 50;
+
+/// Satu objek = satu baris .m3d. Kolom yang tidak diubah disimpan apa adanya.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Object {
+    fields: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Scene {
+    id: String,
+    end: u32,
+    samples: u32,
+    count: u32,
+    pub objects: Vec<Object>,
+    undo: Vec<Vec<Object>>,
+    redo: Vec<Vec<Object>>,
+}
+
+fn floats(s: &str) -> Option<[f32; 9]> {
+    let mut out = [0.0; 9];
+    let mut parts = s.split(',');
+    for v in out.iter_mut() {
+        *v = parts.next()?.trim().parse::<f32>().ok().filter(|f| f.is_finite())?;
+    }
+    Some(out)
+}
+
+fn join(v: &[f32; 9]) -> String {
+    v.iter().map(|f| format!("{f:?},")).collect()
+}
+
+impl Object {
+    fn parse(line: &str) -> Option<Self> {
+        let fields: Vec<String> = line.split(';').map(String::from).collect();
+        if fields.len() < 7 || fields[0].parse::<usize>().ok()? >= TYPES.len() {
+            return None;
+        }
+        floats(&fields[5])?;
+        Some(Object { fields })
+    }
+    pub fn name(&self) -> &str {
+        &self.fields[1]
+    }
+    pub fn transform(&self) -> [f32; 9] {
+        floats(&self.fields[5]).unwrap_or([0., 0., 0., 0., 0., 0., 1., 1., 1.])
+    }
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Scene { end: 120, samples: 64, ..Default::default() }
+    }
+
+    /// Scene lama tidak berubah kalau file rusak.
+    pub fn load(&mut self, data: &str) -> Result<(), String> {
+        let mut lines = data.lines();
+        let head: Vec<u32> = lines
+            .next()
+            .ok_or("file kosong")?
+            .split(',')
+            .map(|s| s.trim().parse::<u32>().map_err(|_| "ini bukan project .m3d".to_string()))
+            .collect::<Result<_, _>>()?;
+        let mut objects = Vec::new();
+        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) {
+            objects.push(Object::parse(line).ok_or(format!("baris {} rusak", i + 2))?);
+        }
+        self.count = head[0];
+        self.end = head.get(1).copied().unwrap_or(120);
+        self.samples = head.get(2).copied().unwrap_or(64);
+        self.objects = objects;
+        self.id.clear();
+        self.undo.clear();
+        self.redo.clear();
+        Ok(())
+    }
+
+    pub fn save(&self) -> String {
+        let mut s = format!("{},{},{}\n", self.count, self.end, self.samples);
+        for o in &self.objects {
+            s.push_str(&o.fields.join(";"));
+            s.push('\n');
+        }
+        s
+    }
+
+    fn remember(&mut self) {
+        self.undo.push(self.objects.clone());
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    pub fn add(&mut self, kind: usize) -> Result<usize, String> {
+        let base = *TYPES.get(kind).ok_or("tipe objek tidak dikenal")?;
+        self.remember();
+        self.count = self.count.saturating_add(1);
+        let line = format!(
+            "{kind};{base}.{:03};{};0.5;0.0;{};;0;;,1.0,0.0,1,2.5,0",
+            self.count,
+            0xffb8b8b8u32 as i32,
+            join(&[0., 0., 0., 0., 0., 0., 1., 1., 1.])
+        );
+        self.objects.push(Object::parse(&line).ok_or("gagal membuat objek")?);
+        Ok(self.objects.len() - 1)
+    }
+
+    fn check(&self, i: usize) -> Result<(), String> {
+        if i < self.objects.len() { Ok(()) } else { Err("objek tidak ada".into()) }
+    }
+
+    pub fn delete(&mut self, i: usize) -> Result<(), String> {
+        self.check(i)?;
+        self.remember();
+        self.objects.remove(i);
+        Ok(())
+    }
+
+    pub fn duplicate(&mut self, i: usize) -> Result<usize, String> {
+        self.check(i)?;
+        self.remember();
+        self.count = self.count.saturating_add(1);
+        let mut copy = self.objects[i].clone();
+        copy.fields[1] = format!("{}.{:03}", copy.name(), self.count);
+        self.objects.push(copy);
+        Ok(self.objects.len() - 1)
+    }
+
+    pub fn toggle_hide(&mut self, i: usize) -> Result<(), String> {
+        self.check(i)?;
+        self.remember();
+        let f = &mut self.objects[i].fields;
+        while f.len() < 8 {
+            f.push(String::new());
+        }
+        f[7] = if f[7] == "1" { "0".into() } else { "1".into() };
+        Ok(())
+    }
+
+    pub fn set_material(&mut self, i: usize, color: i32, rough: f32, metal: f32) -> Result<(), String> {
+        self.check(i)?;
+        if !rough.is_finite() || !metal.is_finite() {
+            return Err("angka tidak valid".into());
+        }
+        self.remember();
+        let f = &mut self.objects[i].fields;
+        f[2] = color.to_string();
+        f[3] = format!("{:?}", rough.clamp(0.0, 1.0));
+        f[4] = format!("{:?}", metal.clamp(0.0, 1.0));
+        Ok(())
+    }
+
+    /// Membuka project. Kalau id sama, isi di memori dipertahankan (misalnya hasil kerja MCP).
+    pub fn open(&mut self, id: &str, data: &str) -> Result<(), String> {
+        if !id.is_empty() && self.id == id {
+            return Ok(());
+        }
+        self.load(if data.trim().is_empty() { "0,120,64" } else { data })?;
+        self.id = id.to_string();
+        Ok(())
+    }
+
+    pub fn rename(&mut self, i: usize, name: &str) -> Result<(), String> {
+        self.check(i)?;
+        self.remember();
+        self.objects[i].fields[1] = name.replace([';', '\n', '\r'], "_");
+        Ok(())
+    }
+
+    /// Kolom 7 (.m3d): "frame:9 angka,|..." urut menurut frame.
+    fn edit_key(&mut self, i: usize, frame: u32, add: bool) -> Result<(), String> {
+        self.check(i)?;
+        let mut keys: std::collections::BTreeMap<u32, String> = self.objects[i].fields[6]
+            .split('|')
+            .filter_map(|k| k.split_once(':'))
+            .filter_map(|(f, v)| Some((f.parse().ok()?, v.to_string())))
+            .collect();
+        if add {
+            keys.insert(frame, self.objects[i].fields[5].clone());
+        } else if keys.remove(&frame).is_none() {
+            return Err("keyframe tidak ada".into());
+        }
+        self.remember();
+        self.objects[i].fields[6] = keys.iter().map(|(f, v)| format!("{f}:{v}|")).collect();
+        Ok(())
+    }
+
+    pub fn set_transform(&mut self, i: usize, v: [f32; 9]) -> Result<(), String> {
+        self.check(i)?;
+        if v.iter().any(|f| !f.is_finite()) {
+            return Err("angka tidak valid".into());
+        }
+        self.remember();
+        self.objects[i].fields[5] = join(&v);
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        match self.undo.pop() {
+            Some(prev) => {
+                self.redo.push(std::mem::replace(&mut self.objects, prev));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        match self.redo.pop() {
+            Some(next) => {
+                self.undo.push(std::mem::replace(&mut self.objects, next));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Perintah teks: baris pertama perintah, sisanya data. Balasan diawali "ok" atau "err".
+    pub fn command(&mut self, input: &str) -> String {
+        let (head, body) = input.split_once('\n').unwrap_or((input, ""));
+        let args: Vec<&str> = head.split_whitespace().collect();
+        let index = |n: usize| -> Result<usize, String> {
+            args.get(n).and_then(|a| a.parse().ok()).ok_or_else(|| "argumen kurang".to_string())
+        };
+        let result = (|| -> Result<String, String> { match args.first().copied().unwrap_or("") {
+            "load" => self.load(body).map(|_| String::new()),
+            "save" => Ok(self.save()),
+            "add" => self.add(index(1)?).map(|i| i.to_string()),
+            "delete" => self.delete(index(1)?).map(|_| String::new()),
+            "duplicate" => self.duplicate(index(1)?).map(|i| i.to_string()),
+            "set" => {
+                let v = floats(&args.get(2..).unwrap_or(&[]).join(",")).ok_or("butuh 9 angka")?;
+                self.set_transform(index(1)?, v).map(|_| String::new())
+            }
+            "hide" => self.toggle_hide(index(1)?).map(|_| String::new()),
+            "mat" => {
+                let color = args.get(2).and_then(|a| a.parse::<i32>().ok()).ok_or("warna salah")?;
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                self.set_material(index(1)?, color, num(3)?, num(4)?).map(|_| String::new())
+            }
+            "open" => self.open(args.get(1).copied().unwrap_or(""), body).map(|_| String::new()),
+            "id" => Ok(self.id.clone()),
+            "name" => self.rename(index(1)?, &args.get(2..).unwrap_or(&[]).join(" ")).map(|_| String::new()),
+            "key" => self.edit_key(index(1)?, index(2)? as u32, true).map(|_| String::new()),
+            "unkey" => self.edit_key(index(1)?, index(2)? as u32, false).map(|_| String::new()),
+            "undo" => Ok(self.undo().to_string()),
+            "redo" => Ok(self.redo().to_string()),
+            _ => Err("perintah tidak dikenal".into()),
+        } })();
+        match result {
+            Ok(s) => format!("ok\n{s}"),
+            Err(e) => format!("err\n{e}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: &str = "1,120,64\n0;Cube.001;-4671304;0.5;0.0;0.0,1.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,;;0;;,1.0,0.0,1,2.5,0\n";
+
+    #[test]
+    fn old_project_round_trip() {
+        let mut s = Scene::new();
+        s.load(OLD).unwrap();
+        assert_eq!(s.save(), OLD);
+    }
+
+    #[test]
+    fn broken_file_keeps_scene() {
+        let mut s = Scene::new();
+        s.load(OLD).unwrap();
+        assert!(s.load("BLENDER-v306").is_err());
+        assert!(s.load("1\n99;x").is_err());
+        assert_eq!(s.objects.len(), 1);
+    }
+
+    #[test]
+    fn keyframes_and_open() {
+        let mut s = Scene::new();
+        assert!(s.command("open p1\n").starts_with("ok"));
+        s.add(0).unwrap();
+        assert!(s.command("key 0 24").starts_with("ok"));
+        assert!(s.command("key 0 1").starts_with("ok"));
+        assert!(s.save().contains(";1:0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0,|24:"));
+        assert!(s.command("unkey 0 9").starts_with("err"));
+        s.command("open p1\n");
+        assert_eq!(s.objects.len(), 1);
+        s.command("open p2\n");
+        assert_eq!(s.objects.len(), 0);
+    }
+
+    #[test]
+    fn material() {
+        let mut s = Scene::new();
+        s.add(0).unwrap();
+        assert!(s.command("mat 0 -65536 0.2 5").starts_with("ok"));
+        assert!(s.save().contains(";-65536;0.2;1.0;"));
+    }
+
+    #[test]
+    fn edit_undo_redo() {
+        let mut s = Scene::new();
+        s.add(1).unwrap();
+        s.set_transform(0, [2., 0., 0., 0., 0., 0., 1., 1., 1.]).unwrap();
+        assert!(s.undo());
+        assert_eq!(s.objects[0].transform()[0], 0.0);
+        assert!(s.redo());
+        assert_eq!(s.objects[0].transform()[0], 2.0);
+        assert!(s.command("delete 5").starts_with("err"));
+        assert!(s.command("set 0 1 2 3 0 0 0 1 1 1").starts_with("ok"));
+    }
+}

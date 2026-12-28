@@ -1,0 +1,103 @@
+# RuBlend
+
+A lightweight, offline 3D scene editor and animator for Android, with a built-in **MCP server** so an AI assistant can build scenes on your phone.
+
+[![release](https://github.com/NexVior-arch/RuBlend/actions/workflows/release.yml/badge.svg)](https://github.com/NexVior-arch/RuBlend/actions/workflows/release.yml)
+![license](https://img.shields.io/badge/license-MIT-blue)
+
+**[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
+
+> RuBlend is an early-stage project (v0.19). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+
+## Preview
+
+Rendered from the app's UI source; screens show sample design content.
+
+![3D editor](docs/landscape_3d_editor.png)
+
+| Home | MCP server |
+|---|---|
+| ![Home](docs/home_dashboard.png) | ![MCP](docs/mcp_server_settings.png) |
+
+| Edit mode (preview) | Sculpt mode (preview) |
+|---|---|
+| ![Edit](docs/edit_mode.png) | ![Sculpt](docs/sculpt_mode.png) |
+
+| UV editor (preview) | Texture paint (preview) | Rigging (preview) |
+|---|---|---|
+| ![UV](docs/split_screen_uv_editor.png) | ![Paint](docs/texture_paint_editor.png) | ![Rig](docs/rigging_weight_paint.png) |
+
+## Features
+
+### Working
+- **Projects**: create, rename, delete, import and export `.m3d` files
+- **Primitives**: cube, sphere, cylinder, cone, torus, plane
+- **Transform**: move, rotate and scale by touch; orbit and pinch to zoom
+- **Outliner**: select and hide objects; duplicate and delete
+- **Materials**: colour, roughness and metallic values (the web viewport displays colour only)
+- **Animation**: keyframes, timeline scrubbing, playback at 24 fps
+- **Undo / redo**
+- **MCP server**: local or through your own Cloudflare relay
+
+### Classic native editor
+Long-press the logo and choose *OK* to open the OpenGL ES 2 editor. It adds sun and camera objects, groups, templates, and export to `.obj`, a Blender Python script, or a `.blend` build script for Colab.
+
+### Design previews (not functional yet)
+Edit mode, sculpt mode, UV editor, texture paint and rigging screens.
+
+## MCP server
+
+Open **MCP Server**, turn it on with a project open, and add the shown URL to an MCP client that can reach it.
+
+| Tool | Description |
+|---|---|
+| `list_scene` | List objects, transforms, colours and keyframes |
+| `add_object` | Add a primitive |
+| `list_library`, `add_asset` | Ready-made assets: tree, house, sword, character, table, lamp |
+| `set_transform`, `set_material` | Edit an object |
+| `set_keyframe`, `delete_keyframe` | Animate an object |
+| `duplicate_object`, `delete_object`, `undo` | Manage the scene |
+
+**Local:** leave the relay domain empty. The server listens on `http://127.0.0.1:8742/mcp/<token>`.
+
+**Remote (Cloudflare Worker relay):**
+1. Create a D1 database and run `relay/tabel.sql`.
+2. Deploy `relay/worker.js` with the D1 binding named `DB`.
+3. Copy the token from the app into a Worker secret named `TOKEN`.
+4. Enter your Worker domain in the app and turn the server on.
+
+The app must stay open while the AI works. **Treat the token and URL like a password.**
+
+## Architecture
+
+| Part | Language | Role |
+|---|---|---|
+| `core/` | Rust | Scene model, `.m3d` format, undo/redo; called through JNI |
+| `src/` | Java | Android activities, MCP server, relay client, native OpenGL editor |
+| `design/` | HTML / JavaScript | Interface shown in a WebView |
+| `relay/` | JavaScript / SQL | Optional Cloudflare Worker relay |
+| `tools/` | Node.js / shell | Asset and native library build |
+
+The native editor keeps its own scene in Java and does not use the Rust core.
+
+## Build
+
+Requirements (Ubuntu 24.04): Node.js, Rust with `rustup`, Android NDK, a JDK, and:
+
+```bash
+sudo apt-get install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+  -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname CN=RuBlend
+export ANDROID_NDK_HOME=/path/to/ndk
+bash build.sh   # output: out/RuBlend.apk
+```
+
+GitHub Actions builds every push to `main` and publishes the APK to Releases. It expects a `KEYSTORE_B64` secret containing your base64-encoded keystore (store password `android`).
+
+## Contributing
+
+Issues and pull requests are welcome. Run `cargo test --manifest-path core/Cargo.toml` before submitting core changes.
+
+## License
+
+[MIT](LICENSE)

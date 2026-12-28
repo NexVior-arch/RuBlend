@@ -1,0 +1,354 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RuBlend — Texture Paint Editor</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#335FFF',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#002487',
+        'on-primary-container': '#DDE1FF',
+        'surface-viewport': '#111216',
+        'surface': '#1E1F23',
+        'on-surface': '#F1F0F5',
+        'surface-container': '#2F3034',
+        'surface-elevated': '#46464B',
+        'on-surface-variant': '#ABABB0',
+        'outline': '#5E5E63',
+        'outline-variant': '#46464B',
+        'axis-x': '#FF5449',
+        'axis-y': '#22C55E',
+        'axis-z': '#4269FF',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'touch': '48px',
+      },
+      fontFamily: {
+        'headline': ['"Mulish"', 'sans-serif'],
+        'title': ['"Mulish"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'panel-enter': '200ms',
+        'panel-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+        'panel-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'panel-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface-viewport text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] w-full bg-surface-viewport p-md flex flex-col gap-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Action Bar -->
+    <header class="flex flex-wrap items-center justify-between gap-md bg-surface/90 backdrop-blur-md px-md py-sm rounded-lg border border-outline-variant/40">
+      <div class="flex items-center gap-md">
+        <div class="flex items-center gap-sm">
+          <img src="logo.png" alt="RuBlend Logo" class="w-9 h-9 rounded-md object-cover border border-outline-variant/40 shrink-0">
+          <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Texture Paint</span>
+        </div>
+
+        <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums px-md py-xs bg-surface-container rounded-md border border-outline-variant/40">Mesh_Cube_01 · 1024×1024</span>
+
+        <div class="h-6 w-px bg-outline-variant/40" aria-hidden="true"></div>
+
+        <button id="btn-undo" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="min-h-touch px-md bg-surface-container text-on-surface rounded-md inline-flex items-center gap-xs border border-outline-variant/40 hover:bg-surface-elevated transition-colors duration-state-change active:scale-95">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">undo</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Undo</span>
+        </button>
+
+        <button id="btn-fill" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="min-h-touch px-md bg-surface-container text-on-surface rounded-md inline-flex items-center gap-xs border border-outline-variant/40 hover:bg-surface-elevated transition-colors duration-state-change active:scale-95">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">format_color_fill</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Fill</span>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-sm">
+        <button id="btn-cancel" type="button" class="min-h-touch px-lg bg-surface-container text-on-surface rounded-md inline-flex items-center justify-center border border-outline-variant/40 hover:bg-surface-elevated transition-colors duration-state-change active:scale-95">
+          <span data-design-text-token="label-md" class="font-label text-label-md">Cancel</span>
+        </button>
+        <button id="btn-save" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-touch px-lg bg-primary text-on-primary rounded-md inline-flex items-center justify-center gap-sm hover:bg-primary/90 transition-colors duration-state-change active:scale-95">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">save</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Save to object</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Paint Workspace -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-md items-center">
+
+      <!-- Left Tool Dock: Color Swatches & Brush Sizes -->
+      <aside aria-label="Brush tools" class="lg:col-span-3 bg-surface/90 backdrop-blur-md rounded-lg border border-outline-variant/40 p-md flex flex-col gap-lg self-stretch justify-center">
+
+        <!-- Color Swatches -->
+        <div class="flex flex-col gap-sm">
+          <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Color Swatches</span>
+          <div class="grid grid-cols-3 gap-sm">
+            <button type="button" data-color="#335FFF" aria-label="Cobalt Blue" aria-pressed="true" class="swatch-btn w-touch h-touch rounded-full bg-primary ring-2 ring-on-surface ring-offset-2 ring-offset-surface transition-transform duration-state-change active:scale-95"></button>
+            <button type="button" data-color="#F1F0F5" aria-label="Studio White" aria-pressed="false" class="swatch-btn w-touch h-touch rounded-full bg-on-surface border border-outline transition-transform duration-state-change active:scale-95"></button>
+            <button type="button" data-color="#FF5449" aria-label="Crimson Red" aria-pressed="false" class="swatch-btn w-touch h-touch rounded-full bg-axis-x border border-outline transition-transform duration-state-change active:scale-95"></button>
+            <button type="button" data-color="#22C55E" aria-label="Emerald Green" aria-pressed="false" class="swatch-btn w-touch h-touch rounded-full bg-axis-y border border-outline transition-transform duration-state-change active:scale-95"></button>
+            <button type="button" data-color="#46464B" aria-label="Slate Gray" aria-pressed="false" class="swatch-btn w-touch h-touch rounded-full bg-surface-elevated border border-outline transition-transform duration-state-change active:scale-95"></button>
+            <button type="button" data-color="#111216" aria-label="Deep Charcoal" aria-pressed="false" class="swatch-btn w-touch h-touch rounded-full bg-surface-viewport border border-outline transition-transform duration-state-change active:scale-95"></button>
+          </div>
+        </div>
+
+        <div class="h-px bg-outline-variant/40" aria-hidden="true"></div>
+
+        <!-- Three Brush Sizes -->
+        <div class="flex flex-col gap-sm">
+          <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Brush Size</span>
+          <div class="flex flex-col gap-sm">
+            <button type="button" data-size="4" aria-pressed="false" class="size-btn min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated flex items-center justify-between transition-colors duration-state-change">
+              <span class="flex items-center gap-sm">
+                <span class="w-2 h-2 rounded-full bg-on-surface"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Fine</span>
+              </span>
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">4 px</span>
+            </button>
+
+            <button type="button" data-size="14" aria-pressed="true" class="size-btn min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-primary flex items-center justify-between transition-colors duration-state-change">
+              <span class="flex items-center gap-sm">
+                <span class="w-3.5 h-3.5 rounded-full bg-on-surface"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Medium</span>
+              </span>
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">14 px</span>
+            </button>
+
+            <button type="button" data-size="32" aria-pressed="false" class="size-btn min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated flex items-center justify-between transition-colors duration-state-change">
+              <span class="flex items-center gap-sm">
+                <span class="w-5 h-5 rounded-full bg-on-surface"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Broad</span>
+              </span>
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">32 px</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center: Square Paint Canvas -->
+      <section aria-label="Square texture canvas" class="lg:col-span-9 flex items-center justify-center">
+        <div class="w-[540px] max-w-full aspect-square bg-surface-container rounded-lg border border-outline-variant/50 overflow-hidden relative flex items-center justify-center">
+          <canvas id="paint-canvas" width="540" height="540" class="w-full h-full block cursor-crosshair touch-none" aria-label="Square texture paint canvas"></canvas>
+          <div class="absolute bottom-sm right-sm px-sm py-xs bg-surface/90 backdrop-blur-md rounded border border-outline-variant/40 pointer-events-none">
+            <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">UV 0.0 – 1.0 · Paint with 1 finger</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="paint-toast" hidden class="fixed bottom-lg left-1/2 -translate-x-1/2 z-30 px-lg py-sm bg-surface-container text-on-surface rounded-full border border-outline-variant/50 flex items-center gap-sm">
+      <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">check_circle</span>
+      <span id="paint-toast-text" data-design-text-token="label-md" class="font-label text-label-md">Saved to Mesh_Cube_01</span>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      var canvas = document.getElementById('paint-canvas');
+      var ctx = canvas.getContext('2d');
+      var brushColor = '#335FFF';
+      var brushSize = 14;
+      var painting = false;
+      var history = [];
+
+      // Initialize square canvas with subtle studio base & sample strokes
+      function initCanvas() {
+        ctx.fillStyle = '#2F3034';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Subtle UV island wireframe guide
+        ctx.strokeStyle = 'rgba(171, 171, 176, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(48, 48, 200, 200);
+        ctx.strokeRect(292, 48, 200, 200);
+        ctx.strokeRect(48, 292, 200, 200);
+        ctx.strokeRect(292, 292, 200, 200);
+
+        // Sample accent stroke
+        ctx.strokeStyle = '#335FFF';
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(110, 148);
+        ctx.quadraticCurveTo(210, 95, 360, 175);
+        ctx.stroke();
+
+        saveState();
+      }
+
+      function saveState() {
+        if (history.length > 15) history.shift();
+        history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      }
+
+      function getPos(e) {
+        var rect = canvas.getBoundingClientRect();
+        return {
+          x: (e.clientX - rect.left) * (canvas.width / rect.width),
+          y: (e.clientY - rect.top) * (canvas.height / rect.height)
+        };
+      }
+
+      canvas.addEventListener('pointerdown', function (e) {
+        painting = true;
+        var p = getPos(e);
+        ctx.strokeStyle = brushColor;
+        ctx.lineWidth = brushSize;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + 0.1, p.y + 0.1);
+        ctx.stroke();
+      });
+
+      canvas.addEventListener('pointermove', function (e) {
+        if (!painting) return;
+        var p = getPos(e);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      });
+
+      window.addEventListener('pointerup', function () {
+        if (painting) {
+          painting = false;
+          saveState();
+        }
+      });
+
+      // Swatches
+      document.querySelectorAll('.swatch-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          brushColor = btn.getAttribute('data-color');
+          document.querySelectorAll('.swatch-btn').forEach(function (b) {
+            b.setAttribute('aria-pressed', 'false');
+            b.classList.remove('ring-2', 'ring-on-surface', 'ring-offset-2', 'ring-offset-surface');
+          });
+          btn.setAttribute('aria-pressed', 'true');
+          btn.classList.add('ring-2', 'ring-on-surface', 'ring-offset-2', 'ring-offset-surface');
+        });
+      });
+
+      // Brush sizes
+      document.querySelectorAll('.size-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          brushSize = parseInt(btn.getAttribute('data-size'), 10);
+          document.querySelectorAll('.size-btn').forEach(function (b) {
+            b.setAttribute('aria-pressed', 'false');
+            b.classList.remove('border-primary');
+            b.classList.add('border-outline-variant/40');
+          });
+          btn.setAttribute('aria-pressed', 'true');
+          btn.classList.add('border-primary');
+          btn.classList.remove('border-outline-variant/40');
+        });
+      });
+
+      // Toast helper
+      var toast = document.getElementById('paint-toast');
+      var toastText = document.getElementById('paint-toast-text');
+      var timer = null;
+      function showToast(msg) {
+        toastText.textContent = msg;
+        toast.removeAttribute('hidden');
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function () { toast.setAttribute('hidden', ''); }, 2000);
+      }
+
+      document.getElementById('btn-fill').addEventListener('click', function () {
+        ctx.fillStyle = brushColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        saveState();
+        showToast('Canvas filled');
+      });
+
+      document.getElementById('btn-undo').addEventListener('click', function () {
+        if (history.length > 1) {
+          history.pop();
+          ctx.putImageData(history[history.length - 1], 0, 0);
+          showToast('Undid last stroke');
+        }
+      });
+
+      document.getElementById('btn-cancel').addEventListener('click', function () {
+        showToast('Discarded texture changes');
+      });
+
+      document.getElementById('btn-save').addEventListener('click', function () {
+        showToast('Saved texture to Mesh_Cube_01');
+      });
+
+      initCanvas();
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,10 @@
+bin/
+gen/
+out/
+*.keystore
+*.m3d
+
+node_modules/
+assets/
+package-lock.json
+core/target/

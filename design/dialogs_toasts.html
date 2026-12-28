@@ -1,0 +1,294 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RuBlend — Dialogs &amp; Toasts</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#335FFF',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#002487',
+        'on-primary-container': '#DDE1FF',
+        'surface-viewport': '#111216',
+        'surface': '#1E1F23',
+        'on-surface': '#F1F0F5',
+        'surface-container': '#2F3034',
+        'surface-elevated': '#46464B',
+        'on-surface-variant': '#ABABB0',
+        'outline': '#5E5E63',
+        'outline-variant': '#46464B',
+        'axis-x': '#FF5449',
+        'axis-y': '#22C55E',
+        'axis-z': '#4269FF',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'touch': '48px',
+      },
+      fontFamily: {
+        'headline': ['"Mulish"', 'sans-serif'],
+        'title': ['"Mulish"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'panel-enter': '200ms',
+        'panel-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+        'panel-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'panel-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface-viewport text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="relative min-h-[1024px] w-full bg-surface-viewport p-lg flex flex-col gap-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between bg-surface/90 backdrop-blur-md px-md py-sm rounded-lg border border-outline-variant/40">
+      <div class="flex items-center gap-sm">
+        <img src="logo.png" alt="RuBlend Logo" class="w-9 h-9 rounded-md object-cover border border-outline-variant/40 shrink-0">
+        <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">RuBlend</span>
+        <span class="h-5 w-px bg-outline-variant/40 mx-xs" aria-hidden="true"></span>
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Studio Dialogs &amp; Toast Feedback</span>
+      </div>
+      <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">48dp Touch Targets</span>
+    </header>
+
+    <!-- Dialogs Grid -->
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-lg items-stretch flex-1">
+
+      <!-- 1. Add Object Dialog -->
+      <section role="dialog" aria-labelledby="dlg-add-title" class="h-full bg-surface/95 backdrop-blur-md rounded-lg border border-outline-variant/50 p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">add_box</span>
+            <h2 id="dlg-add-title" data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Add Object</h2>
+          </div>
+          <button type="button" aria-label="Close Add Object dialog" class="w-touch h-touch rounded-md text-on-surface-variant hover:bg-surface-container flex items-center justify-center">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-sm flex-1">
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container border border-primary text-on-surface flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">deployed_code</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Cube</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">language</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">UV Sphere</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">database</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Cylinder</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">change_history</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Cone</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">donut_large</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Torus</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">crop_square</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Plane</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">light_mode</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Sun light</span>
+          </button>
+          <button type="button" class="min-h-touch px-sm rounded-md bg-surface-container/60 border border-outline-variant/40 text-on-surface hover:bg-surface-elevated flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">videocam</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Camera</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-end gap-sm pt-sm border-t border-outline-variant/30">
+          <button type="button" class="min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Cancel</span>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-touch px-lg rounded-md bg-primary text-on-primary hover:bg-primary/90">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Add Cube</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. Type a Numeric Value Dialog -->
+      <section role="dialog" aria-labelledby="dlg-num-title" class="h-full bg-surface/95 backdrop-blur-md rounded-lg border border-outline-variant/50 p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">dialpad</span>
+            <h2 id="dlg-num-title" data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Location Y</h2>
+          </div>
+          <button type="button" aria-label="Close numeric dialog" class="w-touch h-touch rounded-md text-on-surface-variant hover:bg-surface-container flex items-center justify-center">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="min-h-touch px-md bg-surface-viewport rounded-md border border-primary flex items-center justify-between">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Value (m)</span>
+          <input id="num-display" type="text" value="1.25" aria-label="Numeric value" class="w-32 bg-transparent border-0 p-0 text-right font-mono text-headline-sm text-on-surface tabular-nums focus:ring-0">
+        </div>
+
+        <!-- Touch Keypad -->
+        <div class="grid grid-cols-3 gap-xs flex-1">
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">7</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">8</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">9</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">4</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">5</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">6</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">1</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">2</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">3</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">-</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">0</button>
+          <button type="button" class="num-key min-h-touch rounded-md bg-surface-container text-on-surface hover:bg-surface-elevated font-mono text-title-md tabular-nums">.</button>
+        </div>
+
+        <div class="flex items-center justify-end gap-sm pt-sm border-t border-outline-variant/30">
+          <button type="button" class="min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Cancel</span>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-touch px-lg rounded-md bg-primary text-on-primary hover:bg-primary/90">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Apply</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. Name a Group Dialog + Toast Messages -->
+      <div class="flex flex-col gap-lg">
+
+        <!-- Name a Group Dialog -->
+        <section role="dialog" aria-labelledby="dlg-group-title" class="bg-surface/95 backdrop-blur-md rounded-lg border border-outline-variant/50 p-lg flex flex-col gap-md">
+          <div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">create_new_folder</span>
+              <h2 id="dlg-group-title" data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Name a Group</h2>
+            </div>
+            <button type="button" aria-label="Close Name a Group dialog" class="w-touch h-touch rounded-md text-on-surface-variant hover:bg-surface-container flex items-center justify-center">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+            </button>
+          </div>
+
+          <div class="flex flex-col gap-xs">
+            <label for="group-name-input" data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Collection Name</label>
+            <input id="group-name-input" type="text" value="Armor_Chassis_Group" class="min-h-touch px-md bg-surface-viewport rounded-md border border-outline-variant/50 font-body text-body-md text-on-surface focus:border-primary focus:ring-0">
+          </div>
+
+          <div class="flex items-center justify-end gap-sm pt-sm border-t border-outline-variant/30">
+            <button type="button" class="min-h-touch px-md rounded-md bg-surface-container text-on-surface border border-outline-variant/40 hover:bg-surface-elevated">
+              <span data-design-text-token="label-md" class="font-label text-label-md">Cancel</span>
+            </button>
+            <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-touch px-lg rounded-md bg-primary text-on-primary hover:bg-primary/90">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Create Group</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Toast Messages Stack -->
+        <section aria-label="Toast messages" class="bg-surface/95 backdrop-blur-md rounded-lg border border-outline-variant/40 p-md flex flex-col gap-sm flex-1">
+          <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Toast Messages</span>
+
+          <div class="px-md py-sm bg-surface-container text-on-surface rounded-full border border-outline-variant/50 flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Saved texture to Mesh_Cube_01</span>
+          </div>
+
+          <div class="px-md py-sm bg-surface-container text-on-surface rounded-full border border-outline-variant/50 flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-axis-y" aria-hidden="true">diamond</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Keyframe inserted at frame 024</span>
+          </div>
+
+          <div class="px-md py-sm bg-surface-container text-on-surface rounded-full border border-outline-variant/50 flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-md text-axis-x" aria-hidden="true">warning</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">High poly count: 120k tris</span>
+          </div>
+        </section>
+
+      </div>
+
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      var display = document.getElementById('num-display');
+      document.querySelectorAll('.num-key').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var ch = btn.textContent.trim();
+          if (ch === '-') {
+            display.value = display.value.startsWith('-') ? display.value.slice(1) : '-' + display.value;
+          } else {
+            display.value = (display.value === '0' && ch !== '.') ? ch : display.value + ch;
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>
