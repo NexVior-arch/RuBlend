@@ -36,7 +36,7 @@ html{overflow:hidden!important}body{overflow-x:hidden!important;overflow-y:auto!
       .replace(/<meta name="viewport"[^>]*>/,'<meta name="viewport" id="vp" content="width=1600"><script>(function(){var r=window.App?App.ratio():2.2;document.getElementById("vp").content="width="+Math.round(720*r);})();</script>')
       // CDN menaruh CSS di akhir <head>, urutannya dipertahankan
       .replace('</head>',`<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="${name}"><link rel="stylesheet" href="fit.css"></head>`)
-      .replace('</body>',(f==='landscape_3d_editor.html'?'<script src="editor.js"></script>':'')+'<script src="ux.js"></script><script src="nav.js"></script></body>');
+      .replace('</body>','<script src="dialog.js"></script>'+(f==='landscape_3d_editor.html'?'<script src="editor.js"></script>':'')+'<script src="ux.js"></script><script src="nav.js"></script></body>');
     if(/cdn\.tailwindcss|fonts\.googleapis\.com\/css/.test(html)) throw new Error(f+': masih ada tautan online');
     fs.writeFileSync(`${out}/${f}`,html);
   }

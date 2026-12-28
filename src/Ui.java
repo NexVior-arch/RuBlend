@@ -43,6 +43,7 @@ public class Ui extends Activity {
  private String domain(){return getSharedPreferences("mcp",0).getString("domain","mcp.rublend.my.id");}
  private String token(){server();return getSharedPreferences("mcp",0).getString("token","");}
  @JavascriptInterface public void mcpDomain(String d){getSharedPreferences("mcp",0).edit().putString("domain",d.trim().replaceFirst("^https?://","").replaceFirst("/.*$","")).apply();}
+ @JavascriptInterface public void exportObj(String name,String data){exportFile(name,Render.obj(data));}
  @JavascriptInterface public String mcpToken(){return token();}
  private Mcp server(){
   if(mcp==null){android.content.SharedPreferences p=getSharedPreferences("mcp",0);String t=p.getString("token",null);

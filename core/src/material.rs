@@ -1,0 +1,150 @@
+//! Material siap pakai dan tekstur prosedural 256x256 (tanpa sambungan), tanpa file gambar.
+
+pub const TEXTURES: [&str; 12] = ["brick", "wood", "marble", "stone", "concrete", "grass", "sand", "metal", "rust", "fabric", "tiles", "checker"];
+
+/// (nama, warna RGB, roughness, metallic, tekstur)
+pub const PRESETS: [(&str, u32, f32, f32, &str); 18] = [
+    ("Brick", 0xffffff, 0.9, 0.0, "brick"),
+    ("Wood", 0xffffff, 0.6, 0.0, "wood"),
+    ("Marble", 0xffffff, 0.15, 0.0, "marble"),
+    ("Stone", 0xffffff, 0.85, 0.0, "stone"),
+    ("Concrete", 0xffffff, 0.8, 0.0, "concrete"),
+    ("Grass", 0xffffff, 1.0, 0.0, "grass"),
+    ("Sand", 0xffffff, 1.0, 0.0, "sand"),
+    ("Brushed steel", 0xffffff, 0.35, 1.0, "metal"),
+    ("Rust", 0xffffff, 0.75, 0.5, "rust"),
+    ("Fabric", 0xffffff, 0.95, 0.0, "fabric"),
+    ("Tiles", 0xffffff, 0.2, 0.0, "tiles"),
+    ("Checker", 0xffffff, 0.5, 0.0, "checker"),
+    ("Gold", 0xf2c14e, 0.2, 1.0, ""),
+    ("Chrome", 0xdfe4ea, 0.05, 1.0, ""),
+    ("Copper", 0xd07a4f, 0.3, 1.0, ""),
+    ("Red plastic", 0xd8342c, 0.25, 0.0, ""),
+    ("Blue plastic", 0x2f66d0, 0.25, 0.0, ""),
+    ("Rubber", 0x2a2b2e, 1.0, 0.0, ""),
+];
+
+const N: usize = 256;
+
+fn hash(x: i32, y: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+}
+
+/// Value noise yang berulang setiap `p` sel.
+fn noise(u: f32, v: f32, p: i32) -> f32 {
+    let (x, y) = (u * p as f32, v * p as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (mut a, mut b) = (x - i as f32, y - j as f32);
+    a = a * a * (3.0 - 2.0 * a);
+    b = b * b * (3.0 - 2.0 * b);
+    let h = |dx: i32, dy: i32| hash((i + dx).rem_euclid(p), (j + dy).rem_euclid(p) + p * 57);
+    let top = h(0, 0) + (h(1, 0) - h(0, 0)) * a;
+    let bottom = h(0, 1) + (h(1, 1) - h(0, 1)) * a;
+    top + (bottom - top) * b
+}
+
+fn fbm(u: f32, v: f32, p: i32) -> f32 {
+    (0..4).map(|o| noise(u, v, p << o) * 0.5f32.powi(o + 1)).sum::<f32>() / 0.9375
+}
+
+fn mix(a: u32, b: u32, t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [16, 8, 0].map(|s| {
+        let (x, y) = (((a >> s) & 255) as f32, ((b >> s) & 255) as f32);
+        (x + (y - x) * t) as u8
+    })
+}
+
+fn pixel(id: &str, x: usize, y: usize) -> [u8; 3] {
+    let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
+    let grain = hash(x as i32, y as i32);
+    match id {
+        "brick" => {
+            let row = y / 32;
+            let bx = (x + (row % 2) * 32) % 256;
+            if y % 32 < 3 || bx % 64 < 3 {
+                mix(0xb9b2a6, 0xd6d0c4, fbm(u, v, 32))
+            } else {
+                let tone = hash((bx / 64) as i32, row as i32);
+                let base = mix(0x8c3626, 0xb8603f, tone);
+                let dark = 0.78 + 0.3 * fbm(u, v, 16) + 0.08 * grain;
+                base.map(|c| (c as f32 * dark).min(255.0) as u8)
+            }
+        }
+        "wood" => {
+            let plank = x / 64;
+            let wave = fbm(u, v, 4) * 3.0 + hash(plank as i32, 7) * 5.0;
+            let ring = (((u * 14.0 + wave) * std::f32::consts::TAU).sin() * 0.5 + 0.5).powi(2);
+            let c = mix(0xb4813f, 0x6f4522, ring * 0.7 + noise(u, v, 64) * 0.3);
+            if x % 64 < 2 { c.map(|c| c / 2) } else { c }
+        }
+        "marble" => {
+            let t = ((u * 2.0 + v + fbm(u, v, 4) * 2.5) * std::f32::consts::TAU).sin().abs();
+            mix(0x6d7078, 0xeeece8, t.powf(0.25))
+        }
+        "stone" => mix(0x4e5054, 0xaaa79f, (fbm(u, v, 8) - 0.5) * 2.2 + 0.5 + (grain - 0.5) * 0.2),
+        "concrete" => mix(0x8d8d8a, 0xb6b5b0, fbm(u, v, 8) + (grain - 0.5) * 0.5),
+        "grass" => mix(0x24501f, 0x79ad3c, (fbm(u, v, 16) - 0.5) * 1.8 + 0.5 + (grain - 0.5) * 0.6),
+        "sand" => mix(0xc3a265, 0xead9a6, fbm(u, v, 4) * 0.6 + grain * 0.4),
+        "metal" => mix(0x8b9096, 0xd5d9de, noise(0.0, v, 128) * 0.6 + fbm(u, v, 4) * 0.4),
+        "rust" => {
+            let t = (fbm(u, v, 6) - 0.45) * 5.0;
+            mix(0x6f747a, mixu(0x6b2d14, 0xc0662a, noise(u, v, 32)), t + (grain - 0.5) * 0.4)
+        }
+        "fabric" => {
+            let weave = if (x / 4 + y / 4) % 2 == 0 { (x % 4) as f32 } else { (y % 4) as f32 };
+            mix(0x27406e, 0x5a7cb8, weave / 4.0 + (grain - 0.5) * 0.3)
+        }
+        "tiles" => {
+            if x % 64 < 3 || y % 64 < 3 {
+                mix(0x77787a, 0x8a8b8e, grain)
+            } else {
+                mix(0xd8e2e4, 0xf4f7f7, hash((x / 64) as i32, (y / 64) as i32) * 0.5 + fbm(u, v, 8) * 0.5)
+            }
+        }
+        _ => {
+            if (x / 32 + y / 32) % 2 == 0 { [224; 3] } else { [80; 3] }
+        }
+    }
+}
+
+fn mixu(a: u32, b: u32, t: f32) -> u32 {
+    let c = mix(a, b, t);
+    u32::from_be_bytes([0, c[0], c[1], c[2]])
+}
+
+/// File BMP 24-bit; bisa dibaca WebView dan BitmapFactory.
+pub fn bmp(id: &str) -> Option<Vec<u8>> {
+    if !TEXTURES.contains(&id) {
+        return None;
+    }
+    let size = 54 + N * N * 3;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(b"BM");
+    for v in [size as u32, 0, 54, 40, N as u32, N as u32] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&[1, 0, 24, 0]);
+    out.resize(54, 0);
+    for y in (0..N).rev() {
+        for x in 0..N {
+            let [r, g, b] = pixel(id, x, y);
+            out.extend_from_slice(&[b, g, r]);
+        }
+    }
+    Some(out)
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = c.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            s.push(if i <= c.len() { T[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    s
+}

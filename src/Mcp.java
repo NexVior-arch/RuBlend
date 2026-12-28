@@ -53,6 +53,16 @@ final class Mcp {
    else if(method.equals("tools/list"))result=map("tools",tools());
    else if(method.equals("tools/call")){
     String name=String.valueOf(p.get("name"));String out;boolean err=false;
+    if(name.equals("screenshot")){
+     Map<String,Object> a=p.get("arguments") instanceof Map?(Map<String,Object>)p.get("arguments"):new HashMap<String,Object>();
+     Object content;
+     try{if(run("id").length()==0)throw new IllegalStateException("Buka project dulu di aplikasi.");
+      float dist=real(a,"distance",0);
+      content=map("type","image","data",Render.base64(Render.png(run("save"),(int)real(a,"frame",0),real(a,"yaw",40),real(a,"pitch",28),dist,640,360)),"mimeType","image/png");}
+     catch(RuntimeException e){content=map("type","text","text",String.valueOf(e.getMessage()));err=true;}
+     synchronized(log){log.addFirst((err?"gagal ":"")+name);while(log.size()>20)log.removeLast();}
+     return Json.write(map("jsonrpc","2.0","id",id,"result",map("content",Arrays.asList(content),"isError",err)));
+    }
     try{out=call(name,p.get("arguments") instanceof Map?(Map<String,Object>)p.get("arguments"):new HashMap<String,Object>());}
     catch(RuntimeException e){out=e.getMessage();err=true;}
     synchronized(log){log.addFirst((err?"gagal ":"")+name);while(log.size()>20)log.removeLast();}
@@ -75,16 +85,20 @@ final class Mcp {
   tool("add_asset","Tambah aset dari library di posisi x,y,z (y ke atas).","name:string:!","location:vec"),
   tool("set_transform","Ubah posisi, rotasi (derajat), skala. Yang tidak diisi tetap.","index:integer:!","location:vec","rotation:vec","scale:vec"),
   tool("set_material","Warna #RRGGBB, roughness dan metallic 0..1.","index:integer:!","color:string:!","roughness:number","metallic:number"),
+  tool("list_materials","Daftar material siap pakai (termasuk yang bertekstur)."),
+  tool("apply_material","Pasang material siap pakai ke objek.","index:integer:!","name:string:!"),
   tool("set_keyframe","Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu.","index:integer:!","frame:integer:!","location:vec","rotation:vec","scale:vec"),
   tool("delete_keyframe","Hapus keyframe.","index:integer:!","frame:integer:!"),
   tool("duplicate_object","Duplikat objek.","index:integer:!"),
   tool("delete_object","Hapus objek. Indeks setelahnya bergeser.","index:integer:!"),
+  tool("screenshot","Gambar preview scene. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.","frame:integer","yaw:number","pitch:number","distance:number"),
   tool("undo","Batalkan satu perubahan."));}
 
  private String run(String cmd){
   String r=scene.command(cmd);int n=r.indexOf('\n');String data=r.substring(n+1);
   if(!r.startsWith("ok"))throw new IllegalStateException(data);return data;
  }
+ private static float real(Map<String,Object> a,String k,float other){Object v=a.get(k);return v instanceof Number?((Number)v).floatValue():other;}
  private static int num(Map<String,Object> a,String k){Object v=a.get(k);if(!(v instanceof Number))throw new IllegalArgumentException(k+" wajib angka");return ((Number)v).intValue();}
  private static void vec(Map<String,Object> a,String k,float[] v,int at){
   Object o=a.get(k);if(o==null)return;
@@ -101,17 +115,6 @@ final class Mcp {
   StringBuilder c=new StringBuilder("set "+i);for(float f:v)c.append(' ').append(f);run(c.toString());
  }
  static final String[] TYPES={"cube","sphere","cylinder","cone","torus","plane"};
- /* aset: {tipe, x,y,z, sx,sy,sz, warna} */
- static final Map<String,float[][]> ASSETS=new LinkedHashMap<String,float[][]>();
- static{
-  ASSETS.put("tree",new float[][]{{2,0,1,0,.25f,1,.25f,0x6e4a2d},{1,0,2.8f,0,1.3f,1.2f,1.3f,0x3f8a3a},{1,.7f,2.4f,.3f,.8f,.8f,.8f,0x4f9c45}});
-  ASSETS.put("house",new float[][]{{0,0,1.5f,0,2,1.5f,1.6f,0xd9b98a},{3,0,3.9f,0,2.6f,.9f,2.6f,0x9c4a35},{0,0,.9f,1.62f,.45f,.9f,.05f,0x6e4a2d},{0,-1.1f,1.8f,1.62f,.4f,.4f,.05f,0x8fc6e8},{0,1.1f,1.8f,1.62f,.4f,.4f,.05f,0x8fc6e8}});
-  ASSETS.put("sword",new float[][]{{0,0,2.6f,0,.14f,1.6f,.05f,0xcfd4da},{3,0,4.5f,0,.14f,.3f,.05f,0xcfd4da},{0,0,1,0,.7f,.1f,.14f,0xd9a520},{2,0,.45f,0,.11f,.45f,.11f,0x4a2f1d},{1,0,0,0,.18f,.18f,.18f,0xd9a520}});
-  ASSETS.put("character",new float[][]{{0,-.3f,.6f,0,.25f,.6f,.25f,0x2a50aa},{0,.3f,.6f,0,.25f,.6f,.25f,0x2a50aa},{0,0,1.8f,0,.6f,.6f,.3f,0xc8382f},{0,-.85f,1.8f,0,.22f,.6f,.25f,0xf0c29a},{0,.85f,1.8f,0,.22f,.6f,.25f,0xf0c29a},{0,0,2.8f,0,.38f,.38f,.38f,0xf0c29a},{0,0,3.22f,0,.42f,.1f,.42f,0x5a3820}});
-  ASSETS.put("table",new float[][]{{0,0,1.5f,0,1.6f,.08f,.9f,0x8a5a37},{0,-1.4f,.72f,-.7f,.08f,.72f,.08f,0x5a3820},{0,1.4f,.72f,-.7f,.08f,.72f,.08f,0x5a3820},{0,-1.4f,.72f,.7f,.08f,.72f,.08f,0x5a3820},{0,1.4f,.72f,.7f,.08f,.72f,.08f,0x5a3820}});
-  ASSETS.put("lamp",new float[][]{{2,0,.1f,0,.4f,.1f,.4f,0x333338},{2,0,2,0,.08f,2,.08f,0x333338},{1,0,4.2f,0,.35f,.35f,.35f,0xffd996}});
- }
-
  String call(String name,Map<String,Object> a){
   if(run("id").length()==0)throw new IllegalStateException("Buka project dulu di aplikasi.");
   if(name.equals("list_scene")){
@@ -123,17 +126,16 @@ final class Mcp {
    int t=Arrays.asList(TYPES).indexOf(String.valueOf(a.get("type")).toLowerCase(Locale.US));
    if(t<0)throw new IllegalArgumentException("type: "+Arrays.toString(TYPES));return "Objek dibuat, indeks "+run("add "+t);
   }
-  if(name.equals("list_library"))return ASSETS.keySet().toString();
+  if(name.equals("list_materials"))return run("materials").replaceAll(":[^,]*","");
+  if(name.equals("list_library"))return run("library");
   if(name.equals("add_asset")){
-   String key=String.valueOf(a.get("name"));float[][] parts=ASSETS.get(key);if(parts==null)throw new IllegalArgumentException("aset: "+ASSETS.keySet());
-   float[] at={0,0,0};vec(a,"location",at,0);List<String> ids=new ArrayList<String>();
-   for(float[] p:parts){String i=run("add "+(int)p[0]);run("set "+i+" "+(at[0]+p[1])+" "+(at[1]+p[2])+" "+(at[2]+p[3])+" 0 0 0 "+p[4]+" "+p[5]+" "+p[6]);
-    run("mat "+i+" "+(0xff000000|(int)p[7])+" 0.6 0");run("name "+i+" "+key+"_"+i);ids.add(i);}
-   return key+" dibuat, indeks "+ids;
+   float[] at={0,0,0};vec(a,"location",at,0);String key=String.valueOf(a.get("name")).replaceAll("\\s","");
+   return key+" dibuat, indeks "+run("asset "+key+" "+at[0]+" "+at[1]+" "+at[2]);
   }
   if(name.equals("undo"))return "undo: "+run("undo");
   int i=num(a,"index");
   if(name.equals("set_transform")){transform(i,a);return "OK";}
+  if(name.equals("apply_material")){run("preset "+i+" "+String.valueOf(a.get("name")).replaceAll("\\s",""));return "OK";}
   if(name.equals("set_material")){
    String hex=String.valueOf(a.get("color")).replace("#","");if(!hex.matches("[0-9a-fA-F]{6}"))throw new IllegalArgumentException("color harus #RRGGBB");
    object(i);double r=a.get("roughness") instanceof Number?((Number)a.get("roughness")).doubleValue():.5,m=a.get("metallic") instanceof Number?((Number)a.get("metallic")).doubleValue():0;

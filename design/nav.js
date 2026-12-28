@@ -17,7 +17,7 @@
   ];
   document.addEventListener('click',function(e){
     var el=e.target.closest('button,a,[role=button],.cursor-pointer');
-    if(!el)return;
+    if(!el||el.closest('.ui-dialog'))return;
     var t=(el.textContent+' '+(el.title||'')+' '+(el.getAttribute('aria-label')||'')).replace(/\s+/g,' ').trim();
     if(t.length>120)return;
     for(var i=0;i<rules.length;i++){
@@ -29,7 +29,7 @@
   document.addEventListener('touchstart',function(e){
     var img=e.target.closest('img[src="logo.png"]');
     if(img&&window.App)timer=setTimeout(function(){
-      if(confirm('OK = buka editor 3D yang berfungsi.\nBatal = ganti layar penuh / persis desain.'))App.openEditor();else App.toggleFit();
+      UI.pilih('Menu tersembunyi',[['Editor lama',function(){App.openEditor();}],['Ganti mode layar',function(){App.toggleFit();}]]);
     },700);
   },{passive:true});
   ['touchend','touchmove','touchcancel'].forEach(function(n){document.addEventListener(n,function(){clearTimeout(timer);},{passive:true});});

@@ -29,7 +29,7 @@ final class Relay {
   c.setConnectTimeout(15000);c.setReadTimeout(40000);
   int kode=c.getResponseCode();
   if(kode==204){status="tersambung";return;}
-  if(kode!=200)throw new IOException(kode==404?"token Worker tidak cocok":"HTTP "+kode);
+  if(kode!=200)throw new IOException(kode==404?"Worker masih versi lama, pasang worker.js baru":"HTTP "+kode);
   status="tersambung";String id=c.getHeaderField("x-id"),balas=mcp.handle(baca(c.getInputStream()));
   if(balas==null||id==null)return;
   HttpURLConnection r=(HttpURLConnection)new URL(base+"/reply/"+id).openConnection();

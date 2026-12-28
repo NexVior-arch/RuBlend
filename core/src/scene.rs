@@ -111,6 +111,65 @@ impl Scene {
         if i < self.objects.len() { Ok(()) } else { Err("objek tidak ada".into()) }
     }
 
+    /// Menambah aset library sebagai satu grup; satu kali undo menghapus semuanya.
+    pub fn add_asset(&mut self, name: &str, at: [f32; 3]) -> Result<Vec<usize>, String> {
+        let parts = crate::library::parts(name).ok_or_else(|| format!("aset: {}", crate::library::NAMES.join(", ")))?;
+        if at.iter().any(|f| !f.is_finite()) {
+            return Err("angka tidak valid".into());
+        }
+        self.remember();
+        self.count = self.count.saturating_add(1);
+        let group = format!("{name}_{}", self.count);
+        let mut ids = Vec::new();
+        for (n, &(kind, p, s, rgb)) in parts.iter().enumerate() {
+            let v = [at[0] + p[0], at[1] + p[1], at[2] + p[2], 0., 0., 0., s[0], s[1], s[2]];
+            let line = format!(
+                "{kind};{group}.{n};{};0.6;0.0;{};;0;{group};,1.0,0.0,1,2.5,0",
+                (0xff00_0000u32 | rgb) as i32,
+                join(&v)
+            );
+            self.objects.push(Object::parse(&line).ok_or("gagal membuat aset")?);
+            ids.push(self.objects.len() - 1);
+        }
+        Ok(ids)
+    }
+
+    /// Kolom ke-10 (.m3d): "tekstur,tiling,emit,array,jarak,mirror".
+    fn set_extra(&mut self, i: usize, at: usize, value: String) {
+        let f = &mut self.objects[i].fields;
+        while f.len() < 10 {
+            f.push(String::new());
+        }
+        let mut x: Vec<String> = f[9].split(',').map(String::from).collect();
+        if x.len() < 6 {
+            x = ["", "1.0", "0.0", "1", "2.5", "0"].map(String::from).to_vec();
+        }
+        x[at] = value;
+        f[9] = x.join(",");
+    }
+
+    pub fn apply_preset(&mut self, i: usize, name: &str) -> Result<(), String> {
+        self.check(i)?;
+        let key = name.to_lowercase().replace([' ', '_'], "");
+        let &(_, rgb, rough, metal, tex) = crate::material::PRESETS
+            .iter()
+            .find(|p| p.0.to_lowercase().replace(' ', "") == key)
+            .ok_or("material tidak ada")?;
+        self.set_material(i, (0xff00_0000u32 | rgb) as i32, rough, metal)?;
+        self.set_extra(i, 0, tex.to_string());
+        Ok(())
+    }
+
+    pub fn set_tiling(&mut self, i: usize, tile: f32) -> Result<(), String> {
+        self.check(i)?;
+        if !tile.is_finite() {
+            return Err("angka tidak valid".into());
+        }
+        self.remember();
+        self.set_extra(i, 1, format!("{:?}", tile.clamp(0.25, 6.0)));
+        Ok(())
+    }
+
     pub fn delete(&mut self, i: usize) -> Result<(), String> {
         self.check(i)?;
         self.remember();
@@ -228,6 +287,22 @@ impl Scene {
             "load" => self.load(body).map(|_| String::new()),
             "save" => Ok(self.save()),
             "add" => self.add(index(1)?).map(|i| i.to_string()),
+            "library" => Ok(crate::library::NAMES.join(", ")),
+            "asset" => {
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                let at = [num(2)?, num(3)?, num(4)?];
+                let ids = self.add_asset(args.get(1).copied().unwrap_or(""), at)?;
+                Ok(ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))
+            }
+            "materials" => Ok(crate::material::PRESETS.map(|p| format!("{}:{}:{}", p.0, p.4, p.1)).join(",")),
+            "preset" => self.apply_preset(index(1)?, &args.get(2..).unwrap_or(&[]).join("")).map(|_| String::new()),
+            "tile" => {
+                let t = args.get(2).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah")?;
+                self.set_tiling(index(1)?, t).map(|_| String::new())
+            }
+            "texture" => crate::material::bmp(args.get(1).copied().unwrap_or(""))
+                .map(|b| crate::material::base64(&b))
+                .ok_or_else(|| "tekstur tidak ada".into()),
             "delete" => self.delete(index(1)?).map(|_| String::new()),
             "duplicate" => self.duplicate(index(1)?).map(|i| i.to_string()),
             "set" => {
@@ -291,6 +366,38 @@ mod tests {
         assert_eq!(s.objects.len(), 1);
         s.command("open p2\n");
         assert_eq!(s.objects.len(), 0);
+    }
+
+    #[test]
+    fn library_assets() {
+        let mut s = Scene::new();
+        for name in crate::library::NAMES {
+            let before = s.objects.len();
+            assert!(s.command(&format!("asset {name} 1 0 0")).starts_with("ok"), "{name}");
+            assert!(s.objects.len() > before);
+            assert!(s.undo());
+            assert_eq!(s.objects.len(), before);
+        }
+        assert!(s.command("asset naga 0 0 0").starts_with("err"));
+    }
+
+    #[test]
+    fn presets_and_textures() {
+        let mut s = Scene::new();
+        s.add(0).unwrap();
+        for p in crate::material::PRESETS {
+            assert!(s.command(&format!("preset 0 {}", p.0)).starts_with("ok"), "{}", p.0);
+            assert!(p.4.is_empty() || crate::material::TEXTURES.contains(&p.4));
+        }
+        assert!(s.command("tile 0 3").starts_with("ok"));
+        assert!(s.save().contains(";,3.0,0.0,1,2.5,0"));
+        assert!(s.undo());
+        assert!(s.save().contains(",1.0,0.0,1,2.5,0"));
+        for t in crate::material::TEXTURES {
+            assert_eq!(crate::material::bmp(t).unwrap().len(), 54 + 256 * 256 * 3);
+        }
+        assert_eq!(crate::material::base64(b"Man"), "TWFu");
+        assert_eq!(crate::material::base64(b"Ma"), "TWE=");
     }
 
     #[test]

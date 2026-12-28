@@ -212,7 +212,8 @@ public class Main extends Activity implements GLSurfaceView.Renderer {
    if(o.type<6&&section("Modifier")){slide("Array jumlah",1,10,o.array,true,new Num(){public void set(float v){o.array=(int)v;}});slide("Array jarak X",.5f,6,o.gap,false,new Num(){public void set(float v){o.gap=v;}});
     TextView t=field("Mirror X: "+(o.mirror?"aktif":"mati"));if(o.mirror)t.setBackground(bg(0xff4772b3));click(t,new Runnable(){public void run(){snapshot();o.mirror=!o.mirror;refresh();}});props.addView(t,-1,dp(30));}return;}
   if(o.type>=6){props.addView(title("Objek ini tanpa material"));return;}
-  if(section("Image Texture")){LinearLayout a=box(false,0),b=box(false,0);texButton(a,"","Tanpa",o);texButton(a,"checker","Kotak",o);texButton(b,"brick","Bata",o);texButton(b,"wood","Kayu",o);props.addView(a);b.setPadding(0,dp(2),0,dp(2));props.addView(b);
+  if(section("Image Texture")){LinearLayout a=box(false,0);texButton(a,"","Tanpa",o);props.addView(a);String[] ids={"brick","wood","marble","stone","concrete","grass","sand","metal","rust","fabric","tiles","checker"},nm={"Bata","Kayu","Marmer","Batu","Beton","Rumput","Pasir","Logam","Karat","Kain","Ubin","Kotak"};
+   for(int i=0;i<ids.length;i+=3){LinearLayout b=box(false,0);for(int j=i;j<i+3;j++)texButton(b,ids[j],nm[j],o);b.setPadding(0,dp(2),0,0);props.addView(b);}
    TextView im=field("+ Impor gambar dari HP");click(im,new Runnable(){public void run(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/*");startActivityForResult(i,5);}});props.addView(im,-1,dp(32));
    TextView ed=field("✎ Buka Editor Texture");ed.setBackground(bg(0xff4772b3));click(ed,new Runnable(){public void run(){paintEditor(o);}});LinearLayout.LayoutParams eq=new LinearLayout.LayoutParams(-1,dp(32));eq.topMargin=dp(3);props.addView(ed,eq);
    if(o.tex.length()>0)slide("Tiling",.25f,6,o.tile,false,new Num(){public void set(float v){o.tile=v;}});}
@@ -243,11 +244,8 @@ public class Main extends Activity implements GLSurfaceView.Renderer {
   public boolean onTouchEvent(MotionEvent e){setProgress(Math.max(0,Math.min(max,Math.round((e.getX()-dp(8))/(getWidth()-dp(16))*max))));if(e.getAction()==1)refresh();return true;}}
  // Texture: bawaan dibuat di app, impor disimpan di folder app
  final HashMap<String,Integer> glTex=new HashMap<String,Integer>();
- Bitmap bitmap(String id){if(id.startsWith("img"))return BitmapFactory.decodeFile(getFilesDir()+"/"+id+".png");int[] px=new int[65536];Random r=new Random(1);
-  for(int y=0;y<256;y++)for(int x=0;x<256;x++){int c;if(id.equals("checker"))c=((x/32+y/32)&1)==0?0xffe0e0e0:0xff505050;
-    else if(id.equals("brick"))c=y%32<3||(x+(y/32%2)*32)%64<3?0xffc9c2b8:0xffa5482f+r.nextInt(14)*0x010101;
-    else{double g=Math.sin(x*.12+Math.sin(y*.03)*3+r.nextDouble()*.4);c=Color.rgb((int)(140+30*g),(int)(92+22*g),(int)(52+14*g));}px[y*256+x]=c;}
-  return Bitmap.createBitmap(px,256,256,Bitmap.Config.ARGB_8888);}
+ Bitmap bitmap(String id){if(id.startsWith("img"))return BitmapFactory.decodeFile(getFilesDir()+"/"+id+".png");
+  String r=Core.command("texture "+id);if(!r.startsWith("ok"))return null;byte[] d=android.util.Base64.decode(r.substring(3),0);return BitmapFactory.decodeByteArray(d,0,d.length);}
  String png(String id){java.io.ByteArrayOutputStream b=new java.io.ByteArrayOutputStream();Bitmap m=bitmap(id);if(m!=null)m.compress(Bitmap.CompressFormat.PNG,100,b);return android.util.Base64.encodeToString(b.toByteArray(),2);}
  int texture(String id){Integer t=glTex.get(id);if(t!=null)return t;Bitmap b=bitmap(id);if(b==null)return 0;int[] n=new int[1];GLES20.glGenTextures(1,n,0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,n[0]);
   GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,b,0);GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR_MIPMAP_LINEAR);glTex.put(id,n[0]);return n[0];}

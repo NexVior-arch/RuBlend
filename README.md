@@ -7,13 +7,19 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.19). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.23). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
 
 ## Preview
 
-Rendered from the app's UI source; screens show sample design content.
+Rendered on a desktop browser from the app's UI source, not captured on a phone.
 
 ![3D editor](docs/landscape_3d_editor.png)
+
+### Materials and textures
+
+Rendered by the editor running on the Rust core.
+
+![Materials](docs/materials.png)
 
 | Home | MCP server |
 |---|---|
@@ -32,9 +38,11 @@ Rendered from the app's UI source; screens show sample design content.
 ### Working
 - **Projects**: create, rename, delete, import and export `.m3d` files
 - **Primitives**: cube, sphere, cylinder, cone, torus, plane
+- **3D library**: 12 ready-made assets (tree, pine, rock, house, fence, table, chair, lamp, car, rocket, sword, character)
 - **Transform**: move, rotate and scale by touch; orbit and pinch to zoom
 - **Outliner**: select and hide objects; duplicate and delete
-- **Materials**: colour, roughness and metallic values (the web viewport displays colour only)
+- **Materials**: 18 presets, plus colour, roughness, metallic and tiling controls
+- **Textures**: 12 procedural textures generated in Rust (brick, wood, marble, stone, concrete, grass, sand, brushed metal, rust, fabric, tiles, checker), so the APK ships no image files
 - **Animation**: keyframes, timeline scrubbing, playback at 24 fps
 - **Undo / redo**
 - **MCP server**: local or through your own Cloudflare relay
@@ -55,6 +63,7 @@ Open **MCP Server**, turn it on with a project open, and add the shown URL to an
 | `add_object` | Add a primitive |
 | `list_library`, `add_asset` | Ready-made assets: tree, house, sword, character, table, lamp |
 | `set_transform`, `set_material` | Edit an object |
+| `list_materials`, `apply_material` | Material presets and textures |
 | `set_keyframe`, `delete_keyframe` | Animate an object |
 | `duplicate_object`, `delete_object`, `undo` | Manage the scene |
 
@@ -72,7 +81,7 @@ The app must stay open while the AI works. **Treat the token and URL like a pass
 
 | Part | Language | Role |
 |---|---|---|
-| `core/` | Rust | Scene model, `.m3d` format, undo/redo; called through JNI |
+| `core/` | Rust | Scene model, `.m3d` format, undo/redo, asset library, materials and textures; called through JNI |
 | `src/` | Java | Android activities, MCP server, relay client, native OpenGL editor |
 | `design/` | HTML / JavaScript | Interface shown in a WebView |
 | `relay/` | JavaScript / SQL | Optional Cloudflare Worker relay |
