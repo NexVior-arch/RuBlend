@@ -16,6 +16,13 @@ pub struct Scene {
     pub objects: Vec<Object>,
     undo: Vec<Vec<Object>>,
     redo: Vec<Vec<Object>>,
+    /// Material simpanan pengguna: "nama|rgb|rough|metal|tekstur" per baris.
+    saved: Vec<String>,
+    store: Option<std::path::PathBuf>,
+}
+
+fn key(name: &str) -> String {
+    name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 fn floats(s: &str) -> Option<[f32; 9]> {
@@ -150,14 +157,73 @@ impl Scene {
 
     pub fn apply_preset(&mut self, i: usize, name: &str) -> Result<(), String> {
         self.check(i)?;
-        let key = name.to_lowercase().replace([' ', '_'], "");
-        let &(_, rgb, rough, metal, tex) = crate::material::PRESETS
+        let k = key(name);
+        let preset = crate::material::PRESETS
             .iter()
-            .find(|p| p.0.to_lowercase().replace(' ', "") == key)
+            .find(|p| key(p.0) == k)
+            .map(|&(_, rgb, rough, metal, tex)| (rgb, rough, metal, tex.to_string()));
+        let (rgb, rough, metal, tex) = preset
+            .or_else(|| {
+                let line = self.saved.iter().find(|l| l.split('|').next().is_some_and(|n| key(n) == k))?;
+                let x: Vec<&str> = line.split('|').collect();
+                Some((x.get(1)?.parse().ok()?, x.get(2)?.parse().ok()?, x.get(3)?.parse().ok()?, x.get(4)?.to_string()))
+            })
             .ok_or("material tidak ada")?;
         self.set_material(i, (0xff00_0000u32 | rgb) as i32, rough, metal)?;
-        self.set_extra(i, 0, tex.to_string());
+        self.set_extra(i, 0, tex);
         Ok(())
+    }
+
+    /// Tekstur baru pada objek; satu kali undo mengembalikan material lama.
+    pub fn create_texture(&mut self, i: usize, id: &str, rough: f32, metal: f32) -> Result<(), String> {
+        self.check(i)?;
+        if crate::material::bmp(id).is_none() {
+            return Err("pola, warna (RRGGBB) atau skala (1-32) salah".into());
+        }
+        self.set_material(i, -1, rough, metal)?;
+        self.set_extra(i, 0, id.to_string());
+        Ok(())
+    }
+
+    /// File tempat material simpanan.
+    pub fn set_store(&mut self, path: &str) {
+        let path = std::path::PathBuf::from(path);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            self.saved = text.lines().map(String::from).collect();
+        }
+        self.store = Some(path);
+    }
+
+    fn write_store(&self) -> Result<(), String> {
+        match &self.store {
+            Some(p) => std::fs::write(p, self.saved.join("\n")).map_err(|e| format!("gagal simpan: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    pub fn save_material(&mut self, i: usize, name: &str) -> Result<(), String> {
+        self.check(i)?;
+        let name: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(24).collect();
+        let k = key(&name);
+        if k.is_empty() || crate::material::PRESETS.iter().any(|p| key(p.0) == k) {
+            return Err("nama kosong atau sudah dipakai material bawaan".into());
+        }
+        let f = &self.objects[i].fields;
+        let rgb = f[2].parse::<i32>().map_err(|_| "warna salah")? as u32 & 0xff_ffff;
+        let tex = f.get(9).and_then(|x| x.split(',').next()).unwrap_or("");
+        if tex.starts_with("img") {
+            return Err("gambar impor belum bisa disimpan sebagai material".into());
+        }
+        let line = format!("{}|{rgb}|{}|{}|{tex}", name.trim(), f[3], f[4]);
+        self.delete_saved(&k);
+        self.saved.push(line);
+        self.write_store()
+    }
+
+    fn delete_saved(&mut self, k: &str) -> bool {
+        let n = self.saved.len();
+        self.saved.retain(|l| l.split('|').next().is_none_or(|x| key(x) != k));
+        n != self.saved.len()
     }
 
     pub fn set_tiling(&mut self, i: usize, tile: f32) -> Result<(), String> {
@@ -294,7 +360,32 @@ impl Scene {
                 let ids = self.add_asset(args.get(1).copied().unwrap_or(""), at)?;
                 Ok(ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))
             }
-            "materials" => Ok(crate::material::PRESETS.map(|p| format!("{}:{}:{}", p.0, p.4, p.1)).join(",")),
+            "materials" => Ok(crate::material::PRESETS
+                .iter()
+                .map(|p| format!("{}:{}:{}", p.0, p.4, p.1))
+                .chain(self.saved.iter().filter_map(|l| {
+                    let x: Vec<&str> = l.split('|').collect();
+                    Some(format!("{}:{}:{}", x.first()?, x.get(4)?, x.get(1)?))
+                }))
+                .collect::<Vec<_>>()
+                .join(",")),
+            "saved" => Ok(self.saved.iter().filter_map(|l| l.split('|').next()).collect::<Vec<_>>().join(",")),
+            "store" => {
+                self.set_store(head.trim_start_matches("store").trim());
+                Ok(String::new())
+            }
+            "savemat" => self.save_material(index(1)?, &args.get(2..).unwrap_or(&[]).join(" ")).map(|_| String::new()),
+            "delmat" => {
+                if self.delete_saved(&key(&args.get(1..).unwrap_or(&[]).join(""))) {
+                    self.write_store().map(|_| String::new())
+                } else {
+                    Err("material simpanan tidak ada".into())
+                }
+            }
+            "newtex" => {
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                self.create_texture(index(1)?, args.get(2).copied().unwrap_or(""), num(3)?, num(4)?).map(|_| String::new())
+            }
             "preset" => self.apply_preset(index(1)?, &args.get(2..).unwrap_or(&[]).join("")).map(|_| String::new()),
             "tile" => {
                 let t = args.get(2).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah")?;
@@ -398,6 +489,31 @@ mod tests {
         }
         assert_eq!(crate::material::base64(b"Man"), "TWFu");
         assert_eq!(crate::material::base64(b"Ma"), "TWE=");
+    }
+
+    #[test]
+    fn custom_texture_and_saved_materials() {
+        let path = std::env::temp_dir().join("rublend-materials-test.txt");
+        let _ = std::fs::remove_file(&path);
+        let mut s = Scene::new();
+        s.command(&format!("store {}", path.display()));
+        s.add(0).unwrap();
+        for p in crate::material::PATTERNS {
+            assert!(s.command(&format!("newtex 0 p-{p}-ff0000-0000ff-4 0.5 0")).starts_with("ok"), "{p}");
+        }
+        for bad in ["p-x-ff0000-0000ff-4", "p-noise-ff-0000ff-4", "p-noise-ff0000-0000ff-99"] {
+            assert!(s.command(&format!("newtex 0 {bad} 0.5 0")).starts_with("err"), "{bad}");
+        }
+        assert!(s.command("savemat 0 Lava Biru").starts_with("ok"));
+        assert!(s.command("savemat 0 Gold").starts_with("err"));
+        let mut t = Scene::new();
+        t.command(&format!("store {}", path.display()));
+        t.add(0).unwrap();
+        assert!(t.command("preset 0 lavabiru").starts_with("ok"));
+        assert!(t.save().contains("p-waves-ff0000-0000ff-4"));
+        assert!(t.command("delmat Lava Biru").starts_with("ok"));
+        assert!(t.command("preset 0 lavabiru").starts_with("err"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

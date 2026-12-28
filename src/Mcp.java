@@ -48,7 +48,7 @@ final class Mcp {
    if(id==null)return null;
    Map<String,Object> p=m.get("params") instanceof Map?(Map<String,Object>)m.get("params"):new HashMap<String,Object>();
    Object result;
-   if(method.equals("initialize"))result=map("protocolVersion",p.containsKey("protocolVersion")?p.get("protocolVersion"):"2025-03-26","capabilities",map("tools",map()),"serverInfo",map("name","rublend","version","0.19"));
+   if(method.equals("initialize"))result=map("protocolVersion",p.containsKey("protocolVersion")?p.get("protocolVersion"):"2025-03-26","capabilities",map("tools",map()),"serverInfo",map("name","rublend","version","0.24"));
    else if(method.equals("ping"))result=map();
    else if(method.equals("tools/list"))result=map("tools",tools());
    else if(method.equals("tools/call")){
@@ -87,6 +87,10 @@ final class Mcp {
   tool("set_material","Warna #RRGGBB, roughness dan metallic 0..1.","index:integer:!","color:string:!","roughness:number","metallic:number"),
   tool("list_materials","Daftar material siap pakai (termasuk yang bertekstur)."),
   tool("apply_material","Pasang material siap pakai ke objek.","index:integer:!","name:string:!"),
+  tool("create_material","Racik tekstur baru lalu pasang ke objek. pattern: noise, stripes, checker, bricks, dots, waves. color1/color2 #RRGGBB, scale 1..32, tiling 0.25..6. Isi save_as hanya kalau mau disimpan.","index:integer:!","pattern:string:!","color1:string:!","color2:string:!","scale:integer","roughness:number","metallic:number","tiling:number","save_as:string"),
+  tool("set_tiling","Atur ulangan tekstur 0.25..6.","index:integer:!","tiling:number:!"),
+  tool("save_material","Simpan material objek ke daftar.","index:integer:!","name:string:!"),
+  tool("delete_material","Hapus material simpanan.","name:string:!"),
   tool("set_keyframe","Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu.","index:integer:!","frame:integer:!","location:vec","rotation:vec","scale:vec"),
   tool("delete_keyframe","Hapus keyframe.","index:integer:!","frame:integer:!"),
   tool("duplicate_object","Duplikat objek.","index:integer:!"),
@@ -99,6 +103,7 @@ final class Mcp {
   if(!r.startsWith("ok"))throw new IllegalStateException(data);return data;
  }
  private static float real(Map<String,Object> a,String k,float other){Object v=a.get(k);return v instanceof Number?((Number)v).floatValue():other;}
+ private static String hex(Map<String,Object> a,String k){String h=String.valueOf(a.get(k)).replace("#","").toLowerCase(Locale.US);if(!h.matches("[0-9a-f]{6}"))throw new IllegalArgumentException(k+" harus #RRGGBB");return h;}
  private static int num(Map<String,Object> a,String k){Object v=a.get(k);if(!(v instanceof Number))throw new IllegalArgumentException(k+" wajib angka");return ((Number)v).intValue();}
  private static void vec(Map<String,Object> a,String k,float[] v,int at){
   Object o=a.get(k);if(o==null)return;
@@ -127,6 +132,7 @@ final class Mcp {
    if(t<0)throw new IllegalArgumentException("type: "+Arrays.toString(TYPES));return "Objek dibuat, indeks "+run("add "+t);
   }
   if(name.equals("list_materials"))return run("materials").replaceAll(":[^,]*","");
+  if(name.equals("delete_material")){run("delmat "+String.valueOf(a.get("name")).replaceAll("\\s",""));return "OK";}
   if(name.equals("list_library"))return run("library");
   if(name.equals("add_asset")){
    float[] at={0,0,0};vec(a,"location",at,0);String key=String.valueOf(a.get("name")).replaceAll("\\s","");
@@ -136,6 +142,15 @@ final class Mcp {
   int i=num(a,"index");
   if(name.equals("set_transform")){transform(i,a);return "OK";}
   if(name.equals("apply_material")){run("preset "+i+" "+String.valueOf(a.get("name")).replaceAll("\\s",""));return "OK";}
+  if(name.equals("set_tiling")){run("tile "+i+" "+real(a,"tiling",1));return "OK";}
+  if(name.equals("save_material")){run("savemat "+i+" "+String.valueOf(a.get("name")).replaceAll("\\s+"," "));return "Tersimpan";}
+  if(name.equals("create_material")){
+   String id="p-"+String.valueOf(a.get("pattern")).replaceAll("[^a-z]","")+"-"+hex(a,"color1")+"-"+hex(a,"color2")+"-"+(int)real(a,"scale",4);
+   run("newtex "+i+" "+id+" "+real(a,"roughness",.6f)+" "+real(a,"metallic",0));
+   if(a.get("tiling") instanceof Number)run("tile "+i+" "+real(a,"tiling",1));
+   if(a.get("save_as")!=null)run("savemat "+i+" "+String.valueOf(a.get("save_as")).replaceAll("\\s+"," "));
+   return "OK, tekstur "+id;
+  }
   if(name.equals("set_material")){
    String hex=String.valueOf(a.get("color")).replace("#","");if(!hex.matches("[0-9a-fA-F]{6}"))throw new IllegalArgumentException("color harus #RRGGBB");
    object(i);double r=a.get("roughness") instanceof Number?((Number)a.get("roughness")).doubleValue():.5,m=a.get("metallic") instanceof Number?((Number)a.get("metallic")).doubleValue():0;

@@ -26,6 +26,39 @@ pub const PRESETS: [(&str, u32, f32, f32, &str); 18] = [
 
 const N: usize = 256;
 
+pub const PATTERNS: [&str; 6] = ["noise", "stripes", "checker", "bricks", "dots", "waves"];
+
+/// Tekstur racikan disimpan utuh di id: "p-pola-rrggbb-rrggbb-skala", jadi ikut di file project.
+fn custom(id: &str) -> Option<(&str, u32, u32, u32)> {
+    let mut p = id.strip_prefix("p-")?.split('-');
+    let pattern = p.next().filter(|x| PATTERNS.contains(x))?;
+    let mut color = || p.next().filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok());
+    let (a, b) = (color()?, color()?);
+    let scale: u32 = p.next()?.parse().ok().filter(|s| (1..=32).contains(s))?;
+    p.next().is_none().then_some((pattern, a, b, scale))
+}
+
+fn custom_pixel((pattern, a, b, s): (&str, u32, u32, u32), u: f32, v: f32) -> [u8; 3] {
+    let n = s as f32;
+    let odd = |x: f32| (x.floor() as i32).rem_euclid(2) as f32;
+    let t = match pattern {
+        "noise" => (fbm(u, v, s as i32) - 0.5) * 2.5 + 0.5,
+        "stripes" => odd(u * n * 2.0),
+        "checker" => (odd(u * n * 2.0) - odd(v * n * 2.0)).abs(),
+        "bricks" => {
+            let y = v * n * 2.0;
+            let x = u * n + odd(y) * 0.5;
+            if y.fract() < 0.1 || x.fract() < 0.05 { 1.0 } else { 0.0 }
+        }
+        "dots" => {
+            let (x, y) = ((u * n).fract() - 0.5, (v * n).fract() - 0.5);
+            if x * x + y * y < 0.09 { 1.0 } else { 0.0 }
+        }
+        _ => ((u * n + fbm(u, v, 4) * 1.5) * std::f32::consts::TAU).sin() * 0.5 + 0.5,
+    };
+    mix(a, b, t)
+}
+
 fn hash(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
@@ -117,7 +150,8 @@ fn mixu(a: u32, b: u32, t: f32) -> u32 {
 
 /// File BMP 24-bit; bisa dibaca WebView dan BitmapFactory.
 pub fn bmp(id: &str) -> Option<Vec<u8>> {
-    if !TEXTURES.contains(&id) {
+    let made = custom(id);
+    if made.is_none() && !TEXTURES.contains(&id) {
         return None;
     }
     let size = 54 + N * N * 3;
@@ -130,7 +164,10 @@ pub fn bmp(id: &str) -> Option<Vec<u8>> {
     out.resize(54, 0);
     for y in (0..N).rev() {
         for x in 0..N {
-            let [r, g, b] = pixel(id, x, y);
+            let [r, g, b] = match made {
+                Some(m) => custom_pixel(m, x as f32 / N as f32, y as f32 / N as f32),
+                None => pixel(id, x, y),
+            };
             out.extend_from_slice(&[b, g, r]);
         }
     }

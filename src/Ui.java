@@ -8,6 +8,7 @@ public class Ui extends Activity {
  WebView web; FrameLayout root; ValueCallback<Uri[]> picker; String pending; boolean exact=false; volatile float ratio=2.2f;
  protected void onCreate(Bundle st){
   super.onCreate(st);
+  Core.command("store "+getFilesDir()+"/materials.txt");
   root=new FrameLayout(this);root.setBackgroundColor(Color.parseColor("#111216"));
   web=new WebView(this);web.setBackgroundColor(Color.parseColor("#111216"));
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);

@@ -7,7 +7,7 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.23). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.24). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
 
 ## Preview
 
@@ -64,6 +64,8 @@ Open **MCP Server**, turn it on with a project open, and add the shown URL to an
 | `list_library`, `add_asset` | Ready-made assets: tree, house, sword, character, table, lamp |
 | `set_transform`, `set_material` | Edit an object |
 | `list_materials`, `apply_material` | Material presets and textures |
+| `create_material` | Generate a new texture (noise, stripes, checker, bricks, dots, waves) from two colours and a scale; saving is optional |
+| `set_tiling`, `save_material`, `delete_material` | Tune tiling and manage saved materials |
 | `set_keyframe`, `delete_keyframe` | Animate an object |
 | `duplicate_object`, `delete_object`, `undo` | Manage the scene |
 
