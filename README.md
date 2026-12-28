@@ -7,7 +7,7 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.24). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.31). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
 
 ## Preview
 
@@ -45,6 +45,13 @@ Rendered by the editor running on the Rust core.
 - **Textures**: 12 procedural textures generated in Rust (brick, wood, marble, stone, concrete, grass, sand, brushed metal, rust, fabric, tiles, checker), so the APK ships no image files
 - **Animation**: keyframes, timeline scrubbing, playback at 24 fps
 - **Undo / redo**
+- **Edit mode**: face extrude, inset, move, scale, subdivide and delete; edge and vertex moves; loop cut (Object menu, then Edit mesh)
+- **Modifiers**: array and mirror along X
+- **OBJ and GLB import** (geometry only, up to 5,000 faces; compressed GLB is not supported)
+- **GPU viewport** (WebGL): smooth shading, roughness and metallic, mipmapped textures; geometry comes from Rust, with a 2D canvas fallback
+- **Typed transform values**, groups (move, scale, duplicate, delete)
+- **Sun light and camera**
+- **Export**: `.m3d`, OBJ, Blender Python script, PNG render
 - **MCP server**: local or through your own Cloudflare relay
 
 ### Classic native editor
@@ -59,6 +66,7 @@ Open **MCP Server**, turn it on with a project open, and add the shown URL to an
 
 | Tool | Description |
 |---|---|
+| `batch` | Run up to 200 actions in one call; one undo, all-or-nothing |
 | `list_scene` | List objects, transforms, colours and keyframes |
 | `add_object` | Add a primitive |
 | `list_library`, `add_asset` | Ready-made assets: tree, house, sword, character, table, lamp |
@@ -83,8 +91,8 @@ The app must stay open while the AI works. **Treat the token and URL like a pass
 
 | Part | Language | Role |
 |---|---|---|
-| `core/` | Rust | Scene model, `.m3d` format, undo/redo, asset library, materials and textures; called through JNI |
-| `src/` | Java | Android activities, MCP server, relay client, native OpenGL editor |
+| `core/` | Rust | Scene model, `.m3d` format, undo/redo, asset library, materials and textures, MCP server, preview and OBJ rendering; called through JNI |
+| `src/` | Java | Android activities, relay client, native OpenGL editor |
 | `design/` | HTML / JavaScript | Interface shown in a WebView |
 | `relay/` | JavaScript / SQL | Optional Cloudflare Worker relay |
 | `tools/` | Node.js / shell | Asset and native library build |

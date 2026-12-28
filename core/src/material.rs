@@ -148,12 +148,27 @@ fn mixu(a: u32, b: u32, t: f32) -> u32 {
     u32::from_be_bytes([0, c[0], c[1], c[2]])
 }
 
-/// File BMP 24-bit; bisa dibaca WebView dan BitmapFactory.
-pub fn bmp(id: &str) -> Option<Vec<u8>> {
+/// Piksel RGB 256x256, baris atas dulu.
+pub fn rgb(id: &str) -> Option<Vec<[u8; 3]>> {
     let made = custom(id);
     if made.is_none() && !TEXTURES.contains(&id) {
         return None;
     }
+    let mut out = Vec::with_capacity(N * N);
+    for y in 0..N {
+        for x in 0..N {
+            out.push(match made {
+                Some(m) => custom_pixel(m, x as f32 / N as f32, y as f32 / N as f32),
+                None => pixel(id, x, y),
+            });
+        }
+    }
+    Some(out)
+}
+
+/// File BMP 24-bit; bisa dibaca WebView dan BitmapFactory.
+pub fn bmp(id: &str) -> Option<Vec<u8>> {
+    let px = rgb(id)?;
     let size = 54 + N * N * 3;
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(b"BM");
@@ -162,12 +177,8 @@ pub fn bmp(id: &str) -> Option<Vec<u8>> {
     }
     out.extend_from_slice(&[1, 0, 24, 0]);
     out.resize(54, 0);
-    for y in (0..N).rev() {
-        for x in 0..N {
-            let [r, g, b] = match made {
-                Some(m) => custom_pixel(m, x as f32 / N as f32, y as f32 / N as f32),
-                None => pixel(id, x, y),
-            };
+    for row in px.chunks(N).rev() {
+        for &[r, g, b] in row {
             out.extend_from_slice(&[b, g, r]);
         }
     }

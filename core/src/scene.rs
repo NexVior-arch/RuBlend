@@ -1,4 +1,5 @@
-const TYPES: [&str; 8] = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Sun", "Camera"];
+const TYPES: [&str; 9] = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Sun", "Camera", "Mesh"];
+const MESH_FACES: usize = 5000;
 const UNDO_LIMIT: usize = 50;
 
 /// Satu objek = satu baris .m3d. Kolom yang tidak diubah disimpan apa adanya.
@@ -50,6 +51,10 @@ impl Object {
     pub fn name(&self) -> &str {
         &self.fields[1]
     }
+    pub fn mesh_data(&self) -> Option<&str> {
+        self.fields.get(10).map(String::as_str)
+    }
+
     pub fn transform(&self) -> [f32; 9] {
         floats(&self.fields[5]).unwrap_or([0., 0., 0., 0., 0., 0., 1., 1., 1.])
     }
@@ -101,7 +106,7 @@ impl Scene {
     }
 
     pub fn add(&mut self, kind: usize) -> Result<usize, String> {
-        let base = *TYPES.get(kind).ok_or("tipe objek tidak dikenal")?;
+        let base = *TYPES.get(kind).filter(|_| kind < 8).ok_or("tipe objek tidak dikenal")?;
         self.remember();
         self.count = self.count.saturating_add(1);
         let line = format!(
@@ -112,6 +117,248 @@ impl Scene {
         );
         self.objects.push(Object::parse(&line).ok_or("gagal membuat objek")?);
         Ok(self.objects.len() - 1)
+    }
+
+    /// Titik balik untuk batch.
+    pub fn checkpoint(&self) -> (Vec<Object>, usize, u32) {
+        (self.objects.clone(), self.undo.len(), self.count)
+    }
+
+    /// Gabungkan semua langkah sejak checkpoint jadi satu undo.
+    pub fn commit(&mut self, (objects, depth, _): (Vec<Object>, usize, u32)) {
+        if objects != self.objects {
+            self.undo.truncate(depth.min(self.undo.len()));
+            self.undo.push(objects);
+            self.redo.clear();
+        }
+    }
+
+    pub fn rollback(&mut self, (objects, depth, count): (Vec<Object>, usize, u32)) {
+        self.objects = objects;
+        self.undo.truncate(depth.min(self.undo.len()));
+        self.count = count;
+    }
+
+    /// Array sepanjang X dan cermin X, format sama dengan editor lama.
+    pub fn set_modifier(&mut self, i: usize, array: u32, gap: f32, mirror: bool) -> Result<(), String> {
+        self.check(i)?;
+        if !gap.is_finite() {
+            return Err("angka tidak valid".into());
+        }
+        self.remember();
+        self.set_extra(i, 3, array.clamp(1, 10).to_string());
+        self.set_extra(i, 4, format!("{:?}", gap.clamp(0.1, 20.0)));
+        self.set_extra(i, 5, if mirror { "1" } else { "0" }.to_string());
+        Ok(())
+    }
+
+    /// Hanya bentuk (v dan f) yang dibaca. Model dipusatkan, ditaruh di lantai, ukuran terbesar 3.
+    pub fn import_obj(&mut self, name: &str, text: &str) -> Result<usize, String> {
+        let mut points: Vec<[f32; 3]> = Vec::new();
+        let mut faces: Vec<Vec<usize>> = Vec::new();
+        for line in text.lines() {
+            let mut w = line.split_whitespace();
+            match w.next() {
+                Some("v") => {
+                    let p: Vec<f32> = w.take(3).filter_map(|x| x.parse().ok()).filter(|x: &f32| x.is_finite()).collect();
+                    points.push(p.try_into().map_err(|_| "titik rusak".to_string())?);
+                }
+                Some("f") => {
+                    let face = w
+                        .map(|x| {
+                            let n: i64 = x.split('/').next().unwrap_or("").parse().ok()?;
+                            let at = if n < 0 { points.len() as i64 + n } else { n - 1 };
+                            usize::try_from(at).ok().filter(|&a| a < points.len())
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or("sisi rusak")?;
+                    if face.len() > 64 {
+                        return Err("sisi dengan lebih dari 64 titik belum didukung".into());
+                    }
+                    if face.len() >= 3 {
+                        faces.push(face);
+                    }
+                }
+                _ => {}
+            }
+            if faces.len() > MESH_FACES || points.len() > MESH_FACES * 4 {
+                return Err(format!("model terlalu besar, maksimal {MESH_FACES} sisi"));
+            }
+        }
+        if faces.is_empty() {
+            return Err("tidak ada sisi di file OBJ".into());
+        }
+        self.insert_mesh(name, &points, &faces)
+    }
+
+    pub fn import_glb(&mut self, name: &str, base64: &str) -> Result<usize, String> {
+        let data = crate::glb::decode_base64(base64).ok_or("data file rusak")?;
+        let mesh = crate::edit::Mesh::weld(crate::glb::faces(&data)?);
+        if mesh.faces.is_empty() {
+            return Err("tidak ada sisi yang valid".into());
+        }
+        self.insert_mesh(name, &mesh.points, &mesh.faces)
+    }
+
+    /// Model dipusatkan, ditaruh di lantai, ukuran terbesar 3.
+    fn insert_mesh(&mut self, name: &str, points: &[[f32; 3]], faces: &[Vec<usize>]) -> Result<usize, String> {
+        let (mut lo, mut hi) = (points[0], points[0]);
+        for p in points {
+            (0..3).for_each(|k| {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            });
+        }
+        let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max);
+        if !(size > 0.0 && size.is_finite()) {
+            return Err("ukuran model tidak valid".into());
+        }
+        let coords: Vec<String> = points
+            .iter()
+            .flat_map(|p| [p[0] - (lo[0] + hi[0]) / 2.0, p[1] - lo[1], p[2] - (lo[2] + hi[2]) / 2.0])
+            .map(|x| format!("{:.4}", x * 3.0 / size))
+            .collect();
+        let list: Vec<String> = faces.iter().map(|f| f.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")).collect();
+        let name: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(24).collect();
+        let name = if name.trim().is_empty() { "Mesh".to_string() } else { name.trim().to_string() };
+        self.remember();
+        self.count = self.count.saturating_add(1);
+        let line = format!(
+            "8;{name}.{:03};{};0.5;0.0;{};;0;;,1.0,0.0,1,2.5,0;{}|{}",
+            self.count,
+            0xffb8b8b8u32 as i32,
+            join(&[0., 0., 0., 0., 0., 0., 1., 1., 1.]),
+            coords.join(" "),
+            list.join(",")
+        );
+        self.objects.push(Object::parse(&line).ok_or("gagal membuat objek")?);
+        Ok(self.objects.len() - 1)
+    }
+
+    /// Ubah bentuk dasar jadi mesh yang bisa diedit.
+    pub fn to_mesh(&mut self, i: usize) -> Result<(), String> {
+        self.check(i)?;
+        let kind: usize = self.objects[i].fields[0].parse().map_err(|_| "tipe salah")?;
+        match kind {
+            8 => Ok(()),
+            0..=5 => {
+                let data = crate::edit::Mesh::weld(crate::render::outward(kind)).write();
+                self.remember();
+                let f = &mut self.objects[i].fields;
+                while f.len() < 10 {
+                    f.push(String::new());
+                }
+                f.truncate(10);
+                f.push(data);
+                f[0] = "8".into();
+                Ok(())
+            }
+            _ => Err("lampu dan kamera tidak punya mesh".into()),
+        }
+    }
+
+    pub fn edit_face(&mut self, i: usize, op: &str, face: usize, x: f32) -> Result<(), String> {
+        self.with_mesh(i, |m| m.apply(op, face, x))
+    }
+
+    fn with_mesh(&mut self, i: usize, change: impl FnOnce(&mut crate::edit::Mesh) -> Result<(), String>) -> Result<(), String> {
+        self.check(i)?;
+        let data = self.objects[i].fields.get(10).filter(|_| self.objects[i].fields[0] == "8").ok_or("ubah dulu jadi mesh")?;
+        let mut mesh = crate::edit::Mesh::parse(data).ok_or("data mesh rusak")?;
+        change(&mut mesh)?;
+        self.remember();
+        self.objects[i].fields[10] = mesh.write();
+        Ok(())
+    }
+
+    pub fn move_points(&mut self, i: usize, ids: &[usize], by: [f32; 3]) -> Result<(), String> {
+        self.with_mesh(i, |m| m.move_points(ids, by))
+    }
+
+    pub fn loop_cut(&mut self, i: usize, a: usize, b: usize) -> Result<(), String> {
+        self.with_mesh(i, |m| m.loop_cut(a, b))
+    }
+
+    fn group_of(&self, i: usize) -> Result<String, String> {
+        self.check(i)?;
+        self.objects[i].fields.get(8).filter(|g| !g.is_empty()).cloned().ok_or_else(|| "objek tidak punya grup".into())
+    }
+
+    fn members(&self, group: &str) -> Vec<usize> {
+        (0..self.objects.len()).filter(|&i| self.objects[i].fields.get(8).is_some_and(|g| g == group)).collect()
+    }
+
+    /// Nama kosong = keluar grup.
+    pub fn set_group(&mut self, i: usize, name: &str) -> Result<(), String> {
+        self.check(i)?;
+        let name: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(24).collect();
+        self.remember();
+        let f = &mut self.objects[i].fields;
+        while f.len() < 9 {
+            f.push(String::new());
+        }
+        f[8] = name.trim().to_string();
+        Ok(())
+    }
+
+    /// Geser dan perbesar grup terhadap pusatnya, termasuk semua keyframe.
+    pub fn move_group(&mut self, i: usize, by: [f32; 3], factor: f32) -> Result<(), String> {
+        let ids = self.members(&self.group_of(i)?);
+        if by.iter().any(|x| !x.is_finite()) || !(factor > 0.0 && factor.is_finite()) {
+            return Err("angka tidak valid".into());
+        }
+        let mut center = [0.0; 3];
+        for &n in &ids {
+            let v = self.objects[n].transform();
+            (0..3).for_each(|k| center[k] += v[k] / ids.len() as f32);
+        }
+        let apply = |mut v: [f32; 9]| {
+            (0..3).for_each(|k| v[k] = center[k] + (v[k] - center[k]) * factor + by[k]);
+            (6..9).for_each(|k| v[k] *= factor);
+            v
+        };
+        self.remember();
+        for n in ids {
+            let v = apply(self.objects[n].transform());
+            let f = &mut self.objects[n].fields;
+            f[5] = join(&v);
+            f[6] = f[6]
+                .split('|')
+                .filter_map(|k| {
+                    let (frame, t) = k.split_once(':')?;
+                    Some(format!("{frame}:{}", join(&apply(floats(t)?))))
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+        }
+        Ok(())
+    }
+
+    pub fn delete_group(&mut self, i: usize) -> Result<(), String> {
+        let group = self.group_of(i)?;
+        self.remember();
+        self.objects.retain(|o| o.fields.get(8) != Some(&group));
+        Ok(())
+    }
+
+    /// Salinan grup digeser 2 satuan; mengembalikan indeks pertama.
+    pub fn duplicate_group(&mut self, i: usize) -> Result<usize, String> {
+        let group = self.group_of(i)?;
+        let ids = self.members(&group);
+        self.remember();
+        self.count = self.count.saturating_add(1);
+        let name = format!("{group} {}", self.count);
+        let first = self.objects.len();
+        for n in ids {
+            let mut o = self.objects[n].clone();
+            let mut v = o.transform();
+            v[0] += 2.0;
+            o.fields[5] = join(&v);
+            o.fields[6] = String::new();
+            o.fields[8] = name.clone();
+            self.objects.push(o);
+        }
+        Ok(first)
     }
 
     fn check(&self, i: usize) -> Result<(), String> {
@@ -192,6 +439,17 @@ impl Scene {
             self.saved = text.lines().map(String::from).collect();
         }
         self.store = Some(path);
+    }
+
+    pub fn saved_materials(&self) -> Vec<String> {
+        self.saved.clone()
+    }
+
+    pub fn restore_materials(&mut self, saved: Vec<String>) {
+        if saved != self.saved {
+            self.saved = saved;
+            let _ = self.write_store();
+        }
     }
 
     fn write_store(&self) -> Result<(), String> {
@@ -394,6 +652,31 @@ impl Scene {
             "texture" => crate::material::bmp(args.get(1).copied().unwrap_or(""))
                 .map(|b| crate::material::base64(&b))
                 .ok_or_else(|| "tekstur tidak ada".into()),
+            "mod" => {
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                self.set_modifier(index(1)?, num(2)? as u32, num(3)?, num(4)? != 0.0).map(|_| String::new())
+            }
+            "importobj" => self.import_obj(&args.get(1..).unwrap_or(&[]).join(" "), body).map(|i| i.to_string()),
+            "tomesh" => self.to_mesh(index(1)?).map(|_| String::new()),
+            "face" => {
+                let x = args.get(4).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah")?;
+                self.edit_face(index(1)?, args.get(2).copied().unwrap_or(""), index(3)?, x).map(|_| String::new())
+            }
+            "points" => {
+                // points i "0 atau 0+1" dx dy dz
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                let ids = args.get(2).ok_or("titik salah")?.split('+').map(|x| x.parse::<usize>().map_err(|_| "titik salah".to_string())).collect::<Result<Vec<_>, _>>()?;
+                self.move_points(index(1)?, &ids, [num(3)?, num(4)?, num(5)?]).map(|_| String::new())
+            }
+            "loop" => self.loop_cut(index(1)?, index(2)?, index(3)?).map(|_| String::new()),
+            "importglb" => self.import_glb(&args.get(1..).unwrap_or(&[]).join(" "), body).map(|i| i.to_string()),
+            "group" => self.set_group(index(1)?, &args.get(2..).unwrap_or(&[]).join(" ")).map(|_| String::new()),
+            "gmove" => {
+                let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
+                self.move_group(index(1)?, [num(2)?, num(3)?, num(4)?], num(5)?).map(|_| String::new())
+            }
+            "gdelete" => self.delete_group(index(1)?).map(|_| String::new()),
+            "gdup" => self.duplicate_group(index(1)?).map(|i| i.to_string()),
             "delete" => self.delete(index(1)?).map(|_| String::new()),
             "duplicate" => self.duplicate(index(1)?).map(|i| i.to_string()),
             "set" => {
@@ -514,6 +797,60 @@ mod tests {
         assert!(t.command("delmat Lava Biru").starts_with("ok"));
         assert!(t.command("preset 0 lavabiru").starts_with("err"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn groups() {
+        let mut s = Scene::new();
+        s.command("asset tree 0 0 0");
+        s.command("key 0 5");
+        let y = s.objects[0].transform()[1];
+        assert!(s.command("gmove 1 3 0 0 1").starts_with("ok"));
+        assert_eq!(s.objects[0].transform()[0], 3.0);
+        assert_eq!(s.objects[0].transform()[1], y);
+        assert!(s.save().contains("5:3.0,"));
+        assert!(s.command("gdup 0").starts_with("ok\n3"));
+        assert!(s.command("gdelete 0").starts_with("ok"));
+        assert_eq!(s.objects.len(), 3);
+        assert!(s.command("group 0").starts_with("ok"));
+        assert!(s.command("gdelete 0").starts_with("err"));
+    }
+
+    #[test]
+    fn modifiers_and_obj_import() {
+        let mut s = Scene::new();
+        let quad = "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf 1/1 2/2 3/3 -1\n";
+        assert!(s.command(&format!("importobj kotak\n{quad}")).starts_with("ok"));
+        assert!(s.command("importobj rusak\nv 0 0 0\nf 1 2 3").starts_with("err"));
+        assert!(s.command("add 8").starts_with("err"));
+        assert!(s.command("mod 0 3 2.5 1").starts_with("ok"));
+        let saved = s.save();
+        assert!(saved.contains(",1.0,0.0,3,2.5,1;"));
+        assert_eq!(crate::render::obj(&saved).matches("\no ").count(), 6);
+        assert!(crate::render::obj(&saved).contains("v -1.50000 0.00000 0.00000"));
+        let mut t = Scene::new();
+        t.load(&saved).unwrap();
+        assert_eq!(t.save(), saved);
+    }
+
+    #[test]
+    fn edit_mode() {
+        let mut s = Scene::new();
+        s.add(0).unwrap();
+        assert!(s.command("face 0 extrude 0 1").starts_with("err"));
+        assert!(s.command("tomesh 0").starts_with("ok"));
+        assert!(s.command("face 0 extrude 0 1").starts_with("ok"));
+        assert_eq!(crate::render::obj(&s.save()).matches("\nf ").count(), 10);
+        assert!(s.undo());
+        assert_eq!(crate::render::obj(&s.save()).matches("\nf ").count(), 6);
+    }
+
+    #[test]
+    fn glb_import() {
+        let mut s = Scene::new();
+        // segitiga tunggal dari base64 yang rusak harus ditolak tanpa mengubah scene
+        assert!(s.command("importglb x\nZm9v").starts_with("err"));
+        assert!(s.objects.is_empty());
     }
 
     #[test]

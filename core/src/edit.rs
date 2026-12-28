@@ -1,0 +1,268 @@
+//! Edit mode: operasi sisi pada mesh "x y z ...|a b c,d e f g".
+type V = [f32; 3];
+
+pub const OPS: [&str; 6] = ["extrude", "inset", "move", "scale", "subdivide", "delete"];
+pub const MAX_FACES: usize = 5000;
+
+pub struct Mesh {
+    pub points: Vec<V>,
+    pub faces: Vec<Vec<usize>>,
+}
+
+fn add(a: V, b: V) -> V {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn mix(a: V, b: V, t: f32) -> V {
+    [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+/// Normal Newell (panjang 1) untuk urutan titik berlawanan jarum jam.
+pub fn normal(points: &[V]) -> V {
+    let mut n = [0.0f32; 3];
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let l = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if l > 0.0 { n.map(|x| x / l) } else { n }
+}
+
+impl Mesh {
+    pub fn parse(data: &str) -> Option<Mesh> {
+        let (coords, list) = data.split_once('|')?;
+        let c: Vec<f32> = coords.split_whitespace().map(|x| x.parse().ok()).collect::<Option<_>>()?;
+        let points: Vec<V> = c.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        let faces = list
+            .split(',')
+            .filter(|f| !f.is_empty())
+            .map(|f| f.split_whitespace().map(|i| i.parse().ok().filter(|&i: &usize| i < points.len())).collect())
+            .collect::<Option<Vec<Vec<usize>>>>()?;
+        Some(Mesh { points, faces })
+    }
+
+    pub fn write(&self) -> String {
+        let coords: Vec<String> = self.points.iter().flatten().map(|x| format!("{x:.4}")).collect();
+        let faces: Vec<String> = self.faces.iter().map(|f| f.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")).collect();
+        format!("{}|{}", coords.join(" "), faces.join(","))
+    }
+
+    /// Dari daftar sisi lepas: titik yang berimpit disatukan.
+    pub fn weld(list: Vec<Vec<V>>) -> Mesh {
+        let mut mesh = Mesh { points: Vec::new(), faces: Vec::new() };
+        let mut seen = std::collections::HashMap::new();
+        for face in list {
+            let mut ids: Vec<usize> = Vec::new();
+            for p in face {
+                let key = p.map(|x| (x * 1000.0).round() as i64);
+                let id = *seen.entry(key).or_insert_with(|| {
+                    mesh.points.push(p);
+                    mesh.points.len() - 1
+                });
+                if ids.last() != Some(&id) {
+                    ids.push(id);
+                }
+            }
+            if ids.len() > 1 && ids.first() == ids.last() {
+                ids.pop();
+            }
+            if ids.len() >= 3 {
+                mesh.faces.push(ids);
+            }
+        }
+        mesh
+    }
+
+    fn corners(&self, f: usize) -> Vec<V> {
+        self.faces[f].iter().map(|&i| self.points[i]).collect()
+    }
+
+    /// Sisi baru di dalam/di atas sisi lama; sisi lama diganti dinding. Sisi `f` tetap tutupnya.
+    fn ring(&mut self, f: usize, map: impl Fn(V) -> V) {
+        let old = self.faces[f].clone();
+        let new: Vec<usize> = old
+            .iter()
+            .map(|&i| {
+                self.points.push(map(self.points[i]));
+                self.points.len() - 1
+            })
+            .collect();
+        for k in 0..old.len() {
+            let j = (k + 1) % old.len();
+            self.faces.push(vec![old[k], old[j], new[j], new[k]]);
+        }
+        self.faces[f] = new;
+    }
+
+    pub fn move_points(&mut self, ids: &[usize], by: V) -> Result<(), String> {
+        if ids.iter().any(|&i| i >= self.points.len()) {
+            return Err("titik tidak ada".into());
+        }
+        if by.iter().any(|x| !x.is_finite()) {
+            return Err("angka tidak valid".into());
+        }
+        for &i in ids {
+            self.points[i] = add(self.points[i], by);
+        }
+        Ok(())
+    }
+
+    /// Potongan melingkar lewat deretan sisi empat, mulai dari garis a-b.
+    pub fn loop_cut(&mut self, a: usize, b: usize) -> Result<(), String> {
+        let key = |x: usize, y: usize| (x.min(y), x.max(y));
+        let has = |f: &[usize], e: (usize, usize)| (0..f.len()).find(|&i| key(f[i], f[(i + 1) % f.len()]) == e);
+        if !self.faces.iter().any(|f| has(f, key(a, b)).is_some()) {
+            return Err("garis tidak ada".into());
+        }
+        let mut cut: Vec<(usize, usize)> = vec![key(a, b)]; // garis yang dipotong
+        let mut split: Vec<(usize, usize)> = Vec::new(); // (sisi, posisi garis masuk)
+        let mut todo = vec![key(a, b)];
+        while let Some(e) = todo.pop() {
+            for (n, f) in self.faces.iter().enumerate() {
+                if f.len() != 4 || split.iter().any(|s| s.0 == n) {
+                    continue;
+                }
+                let Some(i) = has(f, e) else { continue };
+                split.push((n, i));
+                let other = key(f[(i + 2) % 4], f[(i + 3) % 4]);
+                if !cut.contains(&other) {
+                    cut.push(other);
+                    todo.push(other);
+                }
+            }
+        }
+        if split.is_empty() {
+            return Err("loop cut butuh sisi empat".into());
+        }
+        if self.faces.len() + split.len() > MAX_FACES {
+            return Err(format!("maksimal {MAX_FACES} sisi"));
+        }
+        let base = self.points.len();
+        for &(x, y) in &cut {
+            self.points.push(mix(self.points[x], self.points[y], 0.5));
+        }
+        let mid = |x: usize, y: usize| base + cut.iter().position(|&e| e == key(x, y)).unwrap_or(0);
+        for &(n, i) in &split {
+            let p: Vec<usize> = (0..4).map(|k| self.faces[n][(i + k) % 4]).collect();
+            let (m1, m2) = (mid(p[0], p[1]), mid(p[2], p[3]));
+            self.faces[n] = vec![p[0], m1, m2, p[3]];
+            self.faces.push(vec![m1, p[1], p[2], m2]);
+        }
+        // sisi lain yang menyentuh garis terpotong ikut memakai titik tengah
+        for (k, &e) in cut.iter().enumerate() {
+            for f in self.faces.iter_mut() {
+                if let Some(i) = has(f, e) {
+                    f.insert(i + 1, base + k);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, op: &str, f: usize, x: f32) -> Result<(), String> {
+        if f >= self.faces.len() {
+            return Err("sisi tidak ada".into());
+        }
+        if !x.is_finite() {
+            return Err("angka tidak valid".into());
+        }
+        let corners = self.corners(f);
+        let n = normal(&corners);
+        let center = corners.iter().fold([0.0; 3], |c, &p| add(c, p.map(|v| v / corners.len() as f32)));
+        let along = n.map(|v| v * x);
+        match op {
+            "extrude" => self.ring(f, |p| add(p, along)),
+            "inset" => {
+                if !(0.01..=0.95).contains(&x) {
+                    return Err("inset harus 0.01 sampai 0.95".into());
+                }
+                self.ring(f, |p| mix(p, center, x));
+            }
+            "move" => {
+                for &i in &self.faces[f] {
+                    self.points[i] = add(self.points[i], along);
+                }
+            }
+            "scale" => {
+                if x <= 0.0 {
+                    return Err("skala harus lebih dari 0".into());
+                }
+                for &i in &self.faces[f] {
+                    self.points[i] = mix(center, self.points[i], x);
+                }
+            }
+            "subdivide" => {
+                let old = self.faces[f].clone();
+                let base = self.points.len();
+                for k in 0..corners.len() {
+                    self.points.push(mix(corners[k], corners[(k + 1) % corners.len()], 0.5));
+                }
+                self.points.push(center);
+                let mid = self.points.len() - 1;
+                for k in 0..old.len() {
+                    let before = base + (k + old.len() - 1) % old.len();
+                    let part = vec![old[k], base + k, mid, before];
+                    if k == 0 { self.faces[f] = part } else { self.faces.push(part) }
+                }
+                // sisi tetangga ikut memakai titik tengah supaya tidak ada celah
+                for k in 0..old.len() {
+                    let (a, b) = (old[k], old[(k + 1) % old.len()]);
+                    for face in self.faces.iter_mut() {
+                        if let Some(at) = (0..face.len()).find(|&i| face[i] == b && face[(i + 1) % face.len()] == a) {
+                            face.insert(at + 1, base + k);
+                        }
+                    }
+                }
+            }
+            "delete" => {
+                if self.faces.len() == 1 {
+                    return Err("sisi terakhir: hapus objeknya saja".into());
+                }
+                self.faces.remove(f);
+            }
+            _ => return Err(format!("operasi: {}", OPS.join(", "))),
+        }
+        if self.faces.len() > MAX_FACES {
+            return Err(format!("maksimal {MAX_FACES} sisi"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loop_cut_and_vertex() {
+        let mut m = Mesh::weld(crate::render::outward(0));
+        let (a, b) = (m.faces[1][0], m.faces[1][3]);
+        m.loop_cut(a, b).unwrap();
+        assert_eq!((m.points.len(), m.faces.len()), (12, 10));
+        assert!(m.faces.iter().all(|f| f.len() == 4));
+        m.move_points(&[0], [0.0, 1.0, 0.0]).unwrap();
+        assert!(m.move_points(&[99], [0.0; 3]).is_err());
+        assert!(m.loop_cut(0, 99).is_err());
+    }
+
+    #[test]
+    fn cube_face_ops() {
+        let mut m = Mesh::weld(crate::render::outward(0));
+        assert_eq!((m.points.len(), m.faces.len()), (8, 6));
+        for f in 0..6 {
+            let c = m.corners(f);
+            let n = normal(&c);
+            assert!((0..3).map(|k| n[k] * c[0][k]).sum::<f32>() > 0.0, "sisi {f} menghadap dalam");
+        }
+        m.apply("extrude", 1, 1.0).unwrap();
+        assert_eq!((m.points.len(), m.faces.len()), (12, 10));
+        assert!(m.corners(1).iter().all(|p| (p[2] - 2.0).abs() < 1e-4));
+        m.apply("inset", 1, 0.5).unwrap();
+        m.apply("subdivide", 1, 0.0).unwrap();
+        assert!(m.apply("inset", 1, 2.0).is_err());
+        assert!(m.apply("extrude", 999, 1.0).is_err());
+        assert_eq!(Mesh::parse(&m.write()).unwrap().faces, m.faces);
+    }
+}
