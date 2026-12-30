@@ -6,7 +6,7 @@
 <application android:label="RuBlend" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 <activity android:name=".Ui" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
 </activity>
-<activity android:name=".RustUi" android:exported="true" android:process=":rust" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode">
+<activity android:name=".RustUi" android:exported="true" android:process=":rust" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode">
 <meta-data android:name="android.app.lib_name" android:value="mesh3d"/>
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity>
