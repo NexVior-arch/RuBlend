@@ -11,7 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
-      - run: echo "$KS" | base64 -d > debug.keystore && bash build.sh
+      - run: |
+          echo "$KS" | base64 -d > debug.keystore
+          set -o pipefail
+          # kalau gagal, tampilkan akhir log sebagai anotasi supaya bisa dibaca lewat API
+          bash build.sh 2>&1 | tee build.log || { msg=$(grep -E -A6 '^error|error:|^Error|panicked' build.log | head -60; tail -25 build.log); msg=${msg//'%'/'%25'}; echo "::error::${msg//$'\n'/'%0A'}"; exit 1; }
         env:
           KS: ${{ secrets.KEYSTORE_B64 }}
       - run: |
