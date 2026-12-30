@@ -279,6 +279,10 @@ impl Scene {
         self.with_mesh(i, |m| m.loop_cut(a, b))
     }
 
+    pub fn join_points(&mut self, i: usize, ids: &[usize], fill: bool) -> Result<(), String> {
+        self.with_mesh(i, |m| if fill { m.fill(ids) } else { m.merge(ids) })
+    }
+
     fn group_of(&self, i: usize) -> Result<String, String> {
         self.check(i)?;
         self.objects[i].fields.get(8).filter(|g| !g.is_empty()).cloned().ok_or_else(|| "objek tidak punya grup".into())
@@ -334,6 +338,29 @@ impl Scene {
         Ok(())
     }
 
+    /// Ubah transform satu model utuh: anggota grup yang transformnya sama ikut.
+    /// Grup dengan transform berbeda-beda hanya bisa digeser dan diperbesar bersama.
+    pub fn set_model(&mut self, i: usize, v: [f32; 9]) -> Result<(), String> {
+        self.check(i)?;
+        if v.iter().any(|x| !x.is_finite()) {
+            return Err("angka tidak valid".into());
+        }
+        let old = self.objects[i].transform();
+        let same: Vec<usize> = match self.group_of(i) {
+            Ok(g) => self.members(&g),
+            Err(_) => vec![i],
+        };
+        if same.iter().all(|&n| self.objects[n].transform() == old) {
+            self.remember();
+            for n in same {
+                self.objects[n].fields[5] = join(&v);
+            }
+            return Ok(());
+        }
+        let by = [v[0] - old[0], v[1] - old[1], v[2] - old[2]];
+        self.move_group(i, by, if old[6] > 0.0 { v[6] / old[6] } else { 1.0 })
+    }
+
     pub fn delete_group(&mut self, i: usize) -> Result<(), String> {
         let group = self.group_of(i)?;
         self.remember();
@@ -367,7 +394,7 @@ impl Scene {
 
     /// Menambah aset library sebagai satu grup; satu kali undo menghapus semuanya.
     pub fn add_asset(&mut self, name: &str, at: [f32; 3]) -> Result<Vec<usize>, String> {
-        let parts = crate::library::parts(name).ok_or_else(|| format!("aset: {}", crate::library::NAMES.join(", ")))?;
+        let parts = crate::library::parts(name).ok_or("aset tidak ada; lihat daftar library")?;
         if at.iter().any(|f| !f.is_finite()) {
             return Err("angka tidak valid".into());
         }
@@ -375,12 +402,12 @@ impl Scene {
         self.count = self.count.saturating_add(1);
         let group = format!("{name}_{}", self.count);
         let mut ids = Vec::new();
-        for (n, &(kind, p, s, rgb)) in parts.iter().enumerate() {
-            let v = [at[0] + p[0], at[1] + p[1], at[2] + p[2], 0., 0., 0., s[0], s[1], s[2]];
+        for (n, (rgb, mesh)) in parts.iter().enumerate() {
             let line = format!(
-                "{kind};{group}.{n};{};0.6;0.0;{};;0;{group};,1.0,0.0,1,2.5,0",
+                "8;{group}.{n};{};0.7;0.0;{};;0;{group};,1.0,0.0,1,2.5,0;{}",
                 (0xff00_0000u32 | rgb) as i32,
-                join(&v)
+                join(&[at[0], at[1], at[2], 0., 0., 0., 1., 1., 1.]),
+                mesh.write()
             );
             self.objects.push(Object::parse(&line).ok_or("gagal membuat aset")?);
             ids.push(self.objects.len() - 1);
@@ -405,10 +432,10 @@ impl Scene {
     pub fn apply_preset(&mut self, i: usize, name: &str) -> Result<(), String> {
         self.check(i)?;
         let k = key(name);
-        let preset = crate::material::PRESETS
-            .iter()
+        let preset = crate::material::presets()
+            .into_iter()
             .find(|p| key(p.0) == k)
-            .map(|&(_, rgb, rough, metal, tex)| (rgb, rough, metal, tex.to_string()));
+            .map(|(_, rgb, rough, metal, tex)| (rgb, rough, metal, tex.to_string()));
         let (rgb, rough, metal, tex) = preset
             .or_else(|| {
                 let line = self.saved.iter().find(|l| l.split('|').next().is_some_and(|n| key(n) == k))?;
@@ -463,7 +490,7 @@ impl Scene {
         self.check(i)?;
         let name: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(24).collect();
         let k = key(&name);
-        if k.is_empty() || crate::material::PRESETS.iter().any(|p| key(p.0) == k) {
+        if k.is_empty() || crate::material::presets().iter().any(|p| key(p.0) == k) {
             return Err("nama kosong atau sudah dipakai material bawaan".into());
         }
         let f = &self.objects[i].fields;
@@ -611,14 +638,15 @@ impl Scene {
             "load" => self.load(body).map(|_| String::new()),
             "save" => Ok(self.save()),
             "add" => self.add(index(1)?).map(|i| i.to_string()),
-            "library" => Ok(crate::library::NAMES.join(", ")),
+            "library" => Ok(crate::library::catalog()),
+            "thumb" => crate::material::thumb(args.get(1).copied().unwrap_or("")).map(|b| crate::material::base64(&b)).ok_or_else(|| "tekstur tidak ada".into()),
             "asset" => {
                 let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
                 let at = [num(2)?, num(3)?, num(4)?];
                 let ids = self.add_asset(args.get(1).copied().unwrap_or(""), at)?;
                 Ok(ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))
             }
-            "materials" => Ok(crate::material::PRESETS
+            "materials" => Ok(crate::material::presets()
                 .iter()
                 .map(|p| format!("{}:{}:{}", p.0, p.4, p.1))
                 .chain(self.saved.iter().filter_map(|l| {
@@ -670,10 +698,21 @@ impl Scene {
             }
             "loop" => self.loop_cut(index(1)?, index(2)?, index(3)?).map(|_| String::new()),
             "importglb" => self.import_glb(&args.get(1..).unwrap_or(&[]).join(" "), body).map(|i| i.to_string()),
+            "merge" | "fill" => {
+                let ids = args.get(2).ok_or("titik salah")?.split('+').map(|x| x.parse::<usize>().map_err(|_| "titik salah".to_string())).collect::<Result<Vec<_>, _>>()?;
+                self.join_points(index(1)?, &ids, args[0] == "fill").map(|_| String::new())
+            }
             "group" => self.set_group(index(1)?, &args.get(2..).unwrap_or(&[]).join(" ")).map(|_| String::new()),
             "gmove" => {
                 let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
                 self.move_group(index(1)?, [num(2)?, num(3)?, num(4)?], num(5)?).map(|_| String::new())
+            }
+            "gset" => {
+                let mut v = [0.0; 9];
+                for (n, x) in v.iter_mut().enumerate() {
+                    *x = args.get(n + 2).and_then(|a| a.parse().ok()).ok_or("angka salah")?;
+                }
+                self.set_model(index(1)?, v).map(|_| String::new())
             }
             "gdelete" => self.delete_group(index(1)?).map(|_| String::new()),
             "gdup" => self.duplicate_group(index(1)?).map(|i| i.to_string()),
@@ -745,23 +784,25 @@ mod tests {
     #[test]
     fn library_assets() {
         let mut s = Scene::new();
-        for name in crate::library::NAMES {
-            let before = s.objects.len();
+        for name in ["sword", "tree_oak", "table", "sedan", "zombie"] {
             assert!(s.command(&format!("asset {name} 1 0 0")).starts_with("ok"), "{name}");
-            assert!(s.objects.len() > before);
+            assert!(!s.objects.is_empty());
+            let saved = s.save();
+            let mut t = Scene::new();
+            t.load(&saved).unwrap();
             assert!(s.undo());
-            assert_eq!(s.objects.len(), before);
+            assert!(s.objects.is_empty());
         }
-        assert!(s.command("asset naga 0 0 0").starts_with("err"));
+        assert!(s.command("asset naga_tak_ada 0 0 0").starts_with("err"));
     }
 
     #[test]
     fn presets_and_textures() {
         let mut s = Scene::new();
         s.add(0).unwrap();
-        for p in crate::material::PRESETS {
+        for p in crate::material::presets() {
             assert!(s.command(&format!("preset 0 {}", p.0)).starts_with("ok"), "{}", p.0);
-            assert!(p.4.is_empty() || crate::material::TEXTURES.contains(&p.4));
+            assert!(p.4.is_empty() || crate::material::rgb(p.4).is_some());
         }
         assert!(s.command("tile 0 3").starts_with("ok"));
         assert!(s.save().contains(";,3.0,0.0,1,2.5,0"));
@@ -802,16 +843,17 @@ mod tests {
     #[test]
     fn groups() {
         let mut s = Scene::new();
-        s.command("asset tree 0 0 0");
+        s.command("asset tree_oak 0 0 0");
         s.command("key 0 5");
         let y = s.objects[0].transform()[1];
-        assert!(s.command("gmove 1 3 0 0 1").starts_with("ok"));
+        assert!(s.command("gmove 0 3 0 0 1").starts_with("ok"));
         assert_eq!(s.objects[0].transform()[0], 3.0);
         assert_eq!(s.objects[0].transform()[1], y);
         assert!(s.save().contains("5:3.0,"));
-        assert!(s.command("gdup 0").starts_with("ok\n3"));
+        let n = s.objects.len();
+        assert!(s.command("gdup 0").starts_with(&format!("ok\n{n}")));
         assert!(s.command("gdelete 0").starts_with("ok"));
-        assert_eq!(s.objects.len(), 3);
+        assert_eq!(s.objects.len(), n);
         assert!(s.command("group 0").starts_with("ok"));
         assert!(s.command("gdelete 0").starts_with("err"));
     }
@@ -851,6 +893,17 @@ mod tests {
         // segitiga tunggal dari base64 yang rusak harus ditolak tanpa mengubah scene
         assert!(s.command("importglb x\nZm9v").starts_with("err"));
         assert!(s.objects.is_empty());
+    }
+
+    #[test]
+    fn library_model_moves_as_one() {
+        let mut s = Scene::new();
+        s.command("asset sedan 0 0 0");
+        assert!(s.objects.len() > 1);
+        assert!(s.command("gset 0 2 0 1 0 90 0 1 1 1").starts_with("ok"));
+        assert!(s.objects.iter().all(|o| o.transform() == [2., 0., 1., 0., 90., 0., 1., 1., 1.]));
+        assert!(s.undo());
+        assert!(s.objects.iter().all(|o| o.transform()[0] == 0.0));
     }
 
     #[test]

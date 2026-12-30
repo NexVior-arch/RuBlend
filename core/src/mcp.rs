@@ -122,14 +122,20 @@ fn handle(text: &str) -> Option<String> {
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "rublend", "version": "0.31"}
+            "serverInfo": {"name": "rublend", "version": "0.38"}
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let args = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
-            let (content, error) = match call_content(&mut crate::app::scene(), &name, &args) {
+            let outcome = {
+                let mut scene = crate::app::scene();
+                let outcome = call_content(&mut scene, &name, &args);
+                crate::app::autosave(&scene);
+                outcome
+            };
+            let (content, error) = match outcome {
                 Ok(c) => (c, false),
                 Err(e) => (json!({"type":"text","text":e}), true),
             };
@@ -167,7 +173,7 @@ fn tools() -> Vec<Value> {
         tool("batch", "Jalankan banyak aksi sekaligus (maks 200), berurutan. Pakai ini kalau aksi lebih dari satu. Satu undo membatalkan semuanya; kalau satu gagal, semua dibatalkan. screenshot dan undo tidak bisa di dalam batch.", "calls:calls:!"),
         tool("list_scene", "Daftar objek: indeks, nama, transform, warna, keyframe. Panggil dulu sebelum mengubah.", ""),
         tool("add_object", "Tambah bentuk dasar: cube, sphere, cylinder, cone, torus, plane, sun (lampu; rotasi = arah), camera.", "type:string:!"),
-        tool("list_library", "Daftar aset siap pakai.", ""),
+        tool("list_library", "Daftar model 3D siap pakai per kategori (format Kategori:nama,nama;...).", ""),
         tool("add_asset", "Tambah aset dari library di posisi x,y,z (y ke atas).", "name:string:! location:vec"),
         tool("set_transform", "Ubah posisi, rotasi (derajat), skala. Yang tidak diisi tetap.", "index:integer:! location:vec rotation:vec scale:vec"),
         tool("set_material", "Warna #RRGGBB, roughness dan metallic 0..1.", "index:integer:! color:string:! roughness:number metallic:number"),
@@ -308,7 +314,7 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
             let t = TYPES.iter().position(|x| *x == kind).ok_or(format!("type: {}", TYPES.join(", ")))?;
             return s.add(t).map(|i| format!("Objek dibuat, indeks {i}"));
         }
-        "list_library" => return Ok(crate::library::NAMES.join(", ")),
+        "list_library" => return Ok(crate::library::catalog()),
         "add_asset" => {
             let mut at = [0.0; 3];
             vec3(a, "location", &mut at)?;
@@ -433,9 +439,9 @@ mod tests {
         let good = obj(json!({"calls":[
             {"name":"add_object","arguments":{"type":"cube"}},
             {"name":"set_keyframe","arguments":{"index":0,"frame":10,"location":[1,2,3]}},
-            {"name":"add_asset","arguments":{"name":"tree"}}]}));
+            {"name":"add_asset","arguments":{"name":"tree_oak"}}]}));
         assert!(batch(&mut s, &good).is_ok());
-        assert_eq!(s.objects.len(), 4);
+        assert!(s.objects.len() >= 3);
         assert!(s.undo());
         assert!(s.objects.is_empty());
         let bad = obj(json!({"calls":[
@@ -451,7 +457,7 @@ mod tests {
         let mut s = open();
         call(&mut s, "add_object", &obj(json!({"type":"cube"}))).unwrap();
         let plain = crate::render::png(&s.save(), 0, 30.0, 20.0, 0.0, 64, 36);
-        call(&mut s, "apply_material", &obj(json!({"index":0,"name":"Brick"}))).unwrap();
+        call(&mut s, "apply_material", &obj(json!({"index":0,"name":"Bata 1"}))).unwrap();
         let brick = crate::render::png(&s.save(), 0, 30.0, 20.0, 0.0, 64, 36);
         assert_eq!(&plain[1..4], b"PNG");
         assert_ne!(plain, brick);

@@ -7,7 +7,7 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.31). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.38). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
 
 ## Preview
 
@@ -38,14 +38,14 @@ Rendered by the editor running on the Rust core.
 ### Working
 - **Projects**: create, rename, delete, import and export `.m3d` files
 - **Primitives**: cube, sphere, cylinder, cone, torus, plane
-- **3D library**: 12 ready-made assets (tree, pine, rock, house, fence, table, chair, lamp, car, rocket, sword, character)
+- **3D library**: 260+ CC0 models by Quaternius and Kenney (furniture, nature, vehicles, buildings, food, weapons, characters)
 - **Transform**: move, rotate and scale by touch; orbit and pinch to zoom
 - **Outliner**: select and hide objects; duplicate and delete
-- **Materials**: 18 presets, plus colour, roughness, metallic and tiling controls
-- **Textures**: 12 procedural textures generated in Rust (brick, wood, marble, stone, concrete, grass, sand, brushed metal, rust, fabric, tiles, checker), so the APK ships no image files
+- **Materials**: photo textures from ambientCG (CC0) and plain metals and plastics, with roughness, metallic and tiling controls
+- **Custom textures**: the AI can generate procedural patterns through MCP
 - **Animation**: keyframes, timeline scrubbing, playback at 24 fps
 - **Undo / redo**
-- **Edit mode**: face extrude, inset, move, scale, subdivide and delete; edge and vertex moves; loop cut (Object menu, then Edit mesh)
+- **Edit mode** (Object menu, then Edit mesh): drag faces, edges and vertices with a finger, multi-select, X/Y/Z axis lock, extrude, inset, scale, subdivide, delete, loop cut, merge and fill
 - **Modifiers**: array and mirror along X
 - **OBJ and GLB import** (geometry only, up to 5,000 faces; compressed GLB is not supported)
 - **GPU viewport** (WebGL): smooth shading, roughness and metallic, mipmapped textures; geometry comes from Rust, with a 2D canvas fallback
@@ -59,6 +59,10 @@ Long-press the logo and choose *OK* to open the OpenGL ES 2 editor. It adds sun 
 
 ### Design previews (not functional yet)
 Edit mode, sculpt mode, UV editor, texture paint and rigging screens.
+
+## Native UI
+
+The app starts in an egui interface written in Rust: a project dashboard with preview cards, and an editor with viewport, edit mode, outliner, transform, materials, modifiers, library, timeline, import/export and MCP. The previous HTML editor is still available from the dashboard. Projects from earlier versions are copied over with **Ambil project lama**. Try it on desktop with `cargo run --example desktop_ui` inside `core/` (Android dialogs are not available there).
 
 ## MCP server
 
@@ -119,4 +123,4 @@ Issues and pull requests are welcome. Run `cargo test --manifest-path core/Cargo
 
 ## License
 
-[MIT](LICENSE)
+Code: [MIT](LICENSE). Bundled models and textures are CC0 from third parties; see [ASSETS.md](ASSETS.md).

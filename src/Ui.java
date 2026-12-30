@@ -18,7 +18,8 @@ public class Ui extends Activity {
     if(picker!=null)picker.onReceiveValue(null);picker=cb;
     try{startActivityForResult(p.createIntent(),1);}catch(Exception e){picker=null;return false;}
     return true;}});
-  web.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView v,String url){return !url.startsWith("file:///android_asset/");}});
+  web.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView v,String url){return !url.startsWith("file:///android_asset/");}
+   public void onPageFinished(WebView v,String url){if(getIntent().getBooleanExtra("pindah",false))v.evaluateJavascript("(function(){var n=0;JSON.parse(localStorage.getItem('projects')||'[]').forEach(function(p){var d=localStorage.getItem('p:'+p.id);if(d&&App.simpanProject(String(p.id),String(p.name),d))n++;});App.selesaiPindah(n);})()",null);}});
   web.addJavascriptInterface(this,"App");
   root.addView(web);setContentView(root);
   final Bundle saved=st;
@@ -52,6 +53,14 @@ public class Ui extends Activity {
    if(t==null){byte[] r=new byte[18];new java.security.SecureRandom().nextBytes(r);t=android.util.Base64.encodeToString(r,11);p.edit().putString("token",t).apply();}
    return t;}
  /* dengan domain: sambung ke relay. Tanpa domain: server lokal. Server dan tool MCP ada di Rust (core/src/mcp.rs). */
+ /* pindahkan project dari localStorage WebView ke file, dipakai dashboard Rust */
+ @JavascriptInterface public boolean simpanProject(String id,String nama,String data){
+  java.io.File dir=new java.io.File(getFilesDir(),"projects");dir.mkdirs();String bersih=id.replaceAll("[^A-Za-z0-9_-]","");
+  java.io.File f=new java.io.File(dir,bersih+".m3d");if(bersih.length()==0||f.exists())return false;
+  try{tulis(f,data);tulis(new java.io.File(dir,bersih+".name"),nama);return true;}catch(java.io.IOException e){return false;}}
+ private void tulis(java.io.File f,String s)throws java.io.IOException{java.io.FileOutputStream o=new java.io.FileOutputStream(f);try{o.write(s.getBytes("UTF-8"));}finally{o.close();}}
+ @JavascriptInterface public void selesaiPindah(final int n){runOnUiThread(new Runnable(){public void run(){
+  android.widget.Toast.makeText(Ui.this,n+" project diambil",1).show();finish();}});}
  @JavascriptInterface public String mcpToggle(){try{
   if(port()>0||(relay!=null&&relay.jalan())){Core.data("mcp stop");if(relay!=null)relay.stop();}
   else if(domain().length()>0){relay=new Relay("https://"+domain(),token());relay.start();}

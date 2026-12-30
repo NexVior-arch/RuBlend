@@ -343,6 +343,11 @@ fn sun(items: &[Item]) -> Option<V> {
     Some(world([0.0, 1.0, 0.0], &[0.0, 0.0, 0.0, it.v[3], it.v[4], it.v[5], 1.0, 1.0, 1.0]))
 }
 
+/// Gambar sampul project: RGB mentah 320x180.
+pub fn cover(data: &str) -> Vec<u8> {
+    pixels(data, 0, 40.0, 28.0, 0.0, 320, 180, None)
+}
+
 /// PNG dari objek Camera (kalau ada), untuk menu Render.
 pub fn render(data: &str, frame: i64, width: usize, height: usize) -> Vec<u8> {
     match items(data, frame).iter().find(|i| i.kind == 7) {
@@ -391,6 +396,11 @@ pub fn png(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize
 
 #[allow(clippy::too_many_arguments)]
 fn draw(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, height: usize, target: Option<V>) -> Vec<u8> {
+    encode(&pixels(data, frame, yaw, pitch, dist, width, height, target), width, height)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, height: usize, target: Option<V>) -> Vec<u8> {
     let items = items(data, frame);
     let points: Vec<V> = items.iter().flat_map(|it| faces_of(it).into_iter().flatten().map(|p| world(p, &it.v))).collect();
     let (mut lo, mut hi) = match points.first() {
@@ -494,7 +504,17 @@ fn draw(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, h
             }
         }
     }
-    encode(&pix, width, height)
+    // gambar 2x diperkecil
+    let mut out = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            for s in [16, 8, 0] {
+                let sum: u32 = (0..4).map(|k| (pix[(y * 2 + k / 2) * width * 2 + x * 2 + k % 2] >> s) & 255).sum();
+                out.push((sum / 4) as u8);
+            }
+        }
+    }
+    out
 }
 
 fn crc(data: &[u8]) -> u32 {
@@ -507,17 +527,12 @@ fn crc(data: &[u8]) -> u32 {
     })
 }
 
-/// Gambar 2x diperkecil jadi PNG.
-fn encode(pix: &[u32], w: usize, h: usize) -> Vec<u8> {
+/// RGB mentah jadi PNG.
+fn encode(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut raw = Vec::with_capacity(h * (w * 3 + 1));
-    for y in 0..h {
+    for row in rgb.chunks(w * 3) {
         raw.push(0);
-        for x in 0..w {
-            for s in [16, 8, 0] {
-                let sum: u32 = (0..4).map(|k| (pix[(y * 2 + k / 2) * w * 2 + x * 2 + k % 2] >> s) & 255).sum();
-                raw.push((sum / 4) as u8);
-            }
-        }
+        raw.extend_from_slice(row);
     }
     let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
     let mut chunk = |kind: &[u8], data: &[u8]| {

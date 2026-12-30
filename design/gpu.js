@@ -29,7 +29,7 @@ window.GPU=function(cv,call,texData,redraw){
   geo={};texs={};var g=[];for(var i=-8;i<=8;i++)g.push({c:i?[.184,.188,.204]:[.259,.41,1],v:[i,0,-8,i,0,8]},{c:i?[.184,.188,.204]:[1,.33,.29],v:[-8,0,i,8,0,i]});
   grid=g.map(function(x){return{c:x.c,b:buffer(x.v)};});return true;}
  function buffer(a){var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return b;}
- function bentuk(o){var t=o.type===8?'m'+o.mesh:o.type;if(!geo[t]){var d=call('geom '+o.type+'\n'+o.mesh).data.split(';').map(function(x){return x?x.split(',').map(Number):[];});geo[t]={t:buffer(d[0]),nt:d[0].length/9,e:buffer(d[1]),ne:d[1].length/3};}return geo[t];}
+ function bentuk(o){var t=o.type===8?'m'+o.mesh:o.type;if(!geo[t]){var k=Object.keys(geo);if(k.length>60)k.forEach(function(x){gl.deleteBuffer(geo[x].t);gl.deleteBuffer(geo[x].e);delete geo[x];});var d=call('geom '+o.type+'\n'+o.mesh).data.split(';').map(function(x){return x?x.split(',').map(Number):[];});geo[t]={t:buffer(d[0]),nt:d[0].length/9,e:buffer(d[1]),ne:d[1].length/3};}return geo[t];}
  function tekstur(id){if(!id)return null;var t=texs[id];if(t===undefined){var src=texData(id);if(!src)return texs[id]=null;t=texs[id]={ok:false,t:gl.createTexture()};var img=new Image();
    img.onload=function(){gl.bindTexture(gl.TEXTURE_2D,t.t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);t.ok=true;redraw();};img.src=src;}
   return t&&t.ok?t.t:null;}

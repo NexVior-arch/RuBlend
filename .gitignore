@@ -5,6 +5,6 @@ out/
 *.m3d
 
 node_modules/
-assets/
+/assets/
 package-lock.json
 core/target/

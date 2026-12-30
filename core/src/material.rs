@@ -2,20 +2,10 @@
 
 pub const TEXTURES: [&str; 12] = ["brick", "wood", "marble", "stone", "concrete", "grass", "sand", "metal", "rust", "fabric", "tiles", "checker"];
 
-/// (nama, warna RGB, roughness, metallic, tekstur)
-pub const PRESETS: [(&str, u32, f32, f32, &str); 18] = [
-    ("Brick", 0xffffff, 0.9, 0.0, "brick"),
-    ("Wood", 0xffffff, 0.6, 0.0, "wood"),
-    ("Marble", 0xffffff, 0.15, 0.0, "marble"),
-    ("Stone", 0xffffff, 0.85, 0.0, "stone"),
-    ("Concrete", 0xffffff, 0.8, 0.0, "concrete"),
-    ("Grass", 0xffffff, 1.0, 0.0, "grass"),
-    ("Sand", 0xffffff, 1.0, 0.0, "sand"),
-    ("Brushed steel", 0xffffff, 0.35, 1.0, "metal"),
-    ("Rust", 0xffffff, 0.75, 0.5, "rust"),
-    ("Fabric", 0xffffff, 0.95, 0.0, "fabric"),
-    ("Tiles", 0xffffff, 0.2, 0.0, "tiles"),
-    ("Checker", 0xffffff, 0.5, 0.0, "checker"),
+type Preset = (&'static str, u32, f32, f32, &'static str);
+
+/// Warna polos (tanpa tekstur). Material bertekstur foto ada di photos.rs.
+const PLAIN: [Preset; 6] = [
     ("Gold", 0xf2c14e, 0.2, 1.0, ""),
     ("Chrome", 0xdfe4ea, 0.05, 1.0, ""),
     ("Copper", 0xd07a4f, 0.3, 1.0, ""),
@@ -23,6 +13,32 @@ pub const PRESETS: [(&str, u32, f32, f32, &str); 18] = [
     ("Blue plastic", 0x2f66d0, 0.25, 0.0, ""),
     ("Rubber", 0x2a2b2e, 1.0, 0.0, ""),
 ];
+
+/// (nama, warna RGB, roughness, metallic, tekstur)
+pub fn presets() -> Vec<Preset> {
+    PHOTOS.iter().map(|p| (p.0, 0xffffff, p.2, p.3, p.1)).chain(PLAIN).collect()
+}
+
+fn photo(id: &str) -> Option<Vec<[u8; 3]>> {
+    let data = PHOTOS.iter().find(|p| p.1 == id)?.4;
+    let mut decoder = jpeg_decoder::Decoder::new(data);
+    let px = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    let n = px.len() / (N * N);
+    if (info.width as usize, info.height as usize) != (N, N) || !(n == 1 || n == 3) {
+        return None;
+    }
+    Some(px.chunks(n).map(|c| if n == 1 { [c[0]; 3] } else { [c[0], c[1], c[2]] }).collect())
+}
+
+/// Pratinjau 64x64 untuk daftar material.
+pub fn thumb(id: &str) -> Option<Vec<u8>> {
+    let px = rgb(id)?;
+    let small: Vec<[u8; 3]> = (0..64 * 64).map(|i| px[(i / 64) * 4 * N + (i % 64) * 4]).collect();
+    Some(bmp_of(&small, 64))
+}
+
+use crate::photos::PHOTOS;
 
 const N: usize = 256;
 
@@ -150,6 +166,9 @@ fn mixu(a: u32, b: u32, t: f32) -> u32 {
 
 /// Piksel RGB 256x256, baris atas dulu.
 pub fn rgb(id: &str) -> Option<Vec<[u8; 3]>> {
+    if id.starts_with("acg-") {
+        return photo(id);
+    }
     let made = custom(id);
     if made.is_none() && !TEXTURES.contains(&id) {
         return None;
@@ -168,21 +187,24 @@ pub fn rgb(id: &str) -> Option<Vec<[u8; 3]>> {
 
 /// File BMP 24-bit; bisa dibaca WebView dan BitmapFactory.
 pub fn bmp(id: &str) -> Option<Vec<u8>> {
-    let px = rgb(id)?;
-    let size = 54 + N * N * 3;
+    Some(bmp_of(&rgb(id)?, N))
+}
+
+fn bmp_of(px: &[[u8; 3]], side: usize) -> Vec<u8> {
+    let size = 54 + px.len() * 3;
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(b"BM");
-    for v in [size as u32, 0, 54, 40, N as u32, N as u32] {
+    for v in [size as u32, 0, 54, 40, side as u32, side as u32] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend_from_slice(&[1, 0, 24, 0]);
     out.resize(54, 0);
-    for row in px.chunks(N).rev() {
+    for row in px.chunks(side).rev() {
         for &[r, g, b] in row {
             out.extend_from_slice(&[b, g, r]);
         }
     }
-    Some(out)
+    out
 }
 
 pub fn base64(data: &[u8]) -> String {

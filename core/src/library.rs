@@ -1,116 +1,87 @@
-//! Library aset 3D: disusun dari bentuk dasar, tanpa file model.
+//! Library model CC0 (Quaternius dan Kenney), dibungkus oleh tools/pack-assets.mjs. Lihat ASSETS.md.
+use crate::edit::Mesh;
+use std::sync::OnceLock;
 
-/// (tipe, posisi, skala, warna RGB)
-pub type Part = (usize, [f32; 3], [f32; 3], u32);
+static PACK: &[u8] = include_bytes!("../assets/models.bin");
 
-const TREE: &[Part] = &[
-    (2, [0.0, 1.0, 0.0], [0.25, 1.0, 0.25], 0x6e4a2d),
-    (1, [0.0, 2.8, 0.0], [1.3, 1.2, 1.3], 0x3f8a3a),
-    (1, [0.7, 2.4, 0.3], [0.8, 0.8, 0.8], 0x4f9c45),
-];
+struct Entry {
+    name: &'static str,
+    category: &'static str,
+    data: &'static [u8],
+}
 
-const PINE: &[Part] = &[
-    (2, [0.0, 0.6, 0.0], [0.25, 0.6, 0.25], 0x6e4a2d),
-    (3, [0.0, 2.0, 0.0], [1.4, 0.9, 1.4], 0x2f6b3a),
-    (3, [0.0, 3.0, 0.0], [1.1, 0.9, 1.1], 0x377a43),
-    (3, [0.0, 3.9, 0.0], [0.8, 0.8, 0.8], 0x3f8a4c),
-];
-
-const ROCK: &[Part] = &[
-    (1, [0.0, 0.5, 0.0], [1.0, 0.55, 0.8], 0x7d7f84),
-    (1, [0.7, 0.3, 0.4], [0.5, 0.35, 0.5], 0x6c6e73),
-];
-
-const HOUSE: &[Part] = &[
-    (0, [0.0, 1.5, 0.0], [2.0, 1.5, 1.6], 0xd9b98a),
-    (3, [0.0, 3.9, 0.0], [2.6, 0.9, 2.6], 0x9c4a35),
-    (0, [0.0, 0.9, 1.62], [0.45, 0.9, 0.05], 0x6e4a2d),
-    (0, [-1.1, 1.8, 1.62], [0.4, 0.4, 0.05], 0x8fc6e8),
-    (0, [1.1, 1.8, 1.62], [0.4, 0.4, 0.05], 0x8fc6e8),
-];
-
-const FENCE: &[Part] = &[
-    (0, [-1.5, 0.7, 0.0], [0.12, 0.7, 0.12], 0x8a5a37),
-    (0, [0.0, 0.7, 0.0], [0.12, 0.7, 0.12], 0x8a5a37),
-    (0, [1.5, 0.7, 0.0], [0.12, 0.7, 0.12], 0x8a5a37),
-    (0, [0.0, 1.0, 0.0], [1.7, 0.08, 0.06], 0xa06c43),
-    (0, [0.0, 0.5, 0.0], [1.7, 0.08, 0.06], 0xa06c43),
-];
-
-const TABLE: &[Part] = &[
-    (0, [0.0, 1.5, 0.0], [1.6, 0.08, 0.9], 0x8a5a37),
-    (0, [-1.4, 0.72, -0.7], [0.08, 0.72, 0.08], 0x5a3820),
-    (0, [1.4, 0.72, -0.7], [0.08, 0.72, 0.08], 0x5a3820),
-    (0, [-1.4, 0.72, 0.7], [0.08, 0.72, 0.08], 0x5a3820),
-    (0, [1.4, 0.72, 0.7], [0.08, 0.72, 0.08], 0x5a3820),
-];
-
-const CHAIR: &[Part] = &[
-    (0, [0.0, 0.9, 0.0], [0.7, 0.08, 0.7], 0xa06c43),
-    (0, [0.0, 1.7, -0.62], [0.7, 0.7, 0.08], 0xa06c43),
-    (0, [-0.6, 0.45, -0.6], [0.08, 0.45, 0.08], 0x5a3820),
-    (0, [0.6, 0.45, -0.6], [0.08, 0.45, 0.08], 0x5a3820),
-    (0, [-0.6, 0.45, 0.6], [0.08, 0.45, 0.08], 0x5a3820),
-    (0, [0.6, 0.45, 0.6], [0.08, 0.45, 0.08], 0x5a3820),
-];
-
-const LAMP: &[Part] = &[
-    (2, [0.0, 0.1, 0.0], [0.4, 0.1, 0.4], 0x333338),
-    (2, [0.0, 2.0, 0.0], [0.08, 2.0, 0.08], 0x333338),
-    (1, [0.0, 4.2, 0.0], [0.35, 0.35, 0.35], 0xffd996),
-];
-
-const CAR: &[Part] = &[
-    (0, [0.0, 0.8, 0.0], [2.0, 0.4, 1.0], 0xc8382f),
-    (0, [-0.2, 1.5, 0.0], [1.0, 0.4, 0.9], 0x8fc6e8),
-    (1, [-1.3, 0.4, 1.0], [0.4, 0.4, 0.2], 0x222226),
-    (1, [1.3, 0.4, 1.0], [0.4, 0.4, 0.2], 0x222226),
-    (1, [-1.3, 0.4, -1.0], [0.4, 0.4, 0.2], 0x222226),
-    (1, [1.3, 0.4, -1.0], [0.4, 0.4, 0.2], 0x222226),
-];
-
-const ROCKET: &[Part] = &[
-    (2, [0.0, 2.0, 0.0], [0.6, 1.5, 0.6], 0xe8e8ec),
-    (3, [0.0, 4.2, 0.0], [0.6, 0.7, 0.6], 0xc8382f),
-    (0, [0.0, 0.8, 0.0], [1.1, 0.4, 0.08], 0xc8382f),
-    (0, [0.0, 0.8, 0.0], [0.08, 0.4, 1.1], 0xc8382f),
-    (3, [0.0, 0.25, 0.0], [0.45, 0.25, 0.45], 0xff9a2e),
-];
-
-const SWORD: &[Part] = &[
-    (0, [0.0, 2.6, 0.0], [0.14, 1.6, 0.05], 0xcfd4da),
-    (3, [0.0, 4.5, 0.0], [0.14, 0.3, 0.05], 0xcfd4da),
-    (0, [0.0, 1.0, 0.0], [0.7, 0.1, 0.14], 0xd9a520),
-    (2, [0.0, 0.45, 0.0], [0.11, 0.45, 0.11], 0x4a2f1d),
-    (1, [0.0, 0.0, 0.0], [0.18, 0.18, 0.18], 0xd9a520),
-];
-
-const CHARACTER: &[Part] = &[
-    (0, [-0.3, 0.6, 0.0], [0.25, 0.6, 0.25], 0x2a50aa),
-    (0, [0.3, 0.6, 0.0], [0.25, 0.6, 0.25], 0x2a50aa),
-    (0, [0.0, 1.8, 0.0], [0.6, 0.6, 0.3], 0xc8382f),
-    (0, [-0.85, 1.8, 0.0], [0.22, 0.6, 0.25], 0xf0c29a),
-    (0, [0.85, 1.8, 0.0], [0.22, 0.6, 0.25], 0xf0c29a),
-    (0, [0.0, 2.8, 0.0], [0.38, 0.38, 0.38], 0xf0c29a),
-    (0, [0.0, 3.22, 0.0], [0.42, 0.1, 0.42], 0x5a3820),
-];
-
-pub const NAMES: [&str; 12] = ["tree", "pine", "rock", "house", "fence", "table", "chair", "lamp", "car", "rocket", "sword", "character"];
-
-pub fn parts(name: &str) -> Option<&'static [Part]> {
-    Some(match name {
-        "tree" => TREE,
-        "pine" => PINE,
-        "rock" => ROCK,
-        "house" => HOUSE,
-        "fence" => FENCE,
-        "table" => TABLE,
-        "chair" => CHAIR,
-        "lamp" => LAMP,
-        "car" => CAR,
-        "rocket" => ROCKET,
-        "sword" => SWORD,
-        "character" => CHARACTER,
-        _ => return None,
+fn entries() -> &'static [Entry] {
+    static LIST: OnceLock<Vec<Entry>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let len = u32::from_le_bytes([PACK[0], PACK[1], PACK[2], PACK[3]]) as usize;
+        let index = std::str::from_utf8(&PACK[4..4 + len]).unwrap_or("");
+        let mut at = 4 + len;
+        index
+            .lines()
+            .filter_map(|line| {
+                let mut x = line.split(';');
+                let (name, category, size) = (x.next()?, x.next()?, x.next()?.parse::<usize>().ok()?);
+                let data = PACK.get(at..at + size)?;
+                at += size;
+                Some(Entry { name, category, data })
+            })
+            .collect()
     })
+}
+
+pub fn names() -> Vec<&'static str> {
+    entries().iter().map(|e| e.name).collect()
+}
+
+/// "Kategori:a,b,c;Kategori lain:d"
+pub fn catalog() -> String {
+    let mut groups: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for e in entries() {
+        groups.entry(e.category).or_default().push(e.name);
+    }
+    groups.iter().map(|(c, n)| format!("{c}:{}", n.join(","))).collect::<Vec<_>>().join(";")
+}
+
+/// Bagian-bagian model: (warna RGB, mesh).
+pub fn parts(name: &str) -> Option<Vec<(u32, Mesh)>> {
+    let entry = entries().iter().find(|e| e.name == name)?;
+    let data = miniz_oxide::inflate::decompress_to_vec_zlib(entry.data).ok()?;
+    let mut at = 1;
+    let mut take = |n: usize| {
+        let part = data.get(at..at + n)?;
+        at += n;
+        Some(part)
+    };
+    let mut out = Vec::new();
+    for _ in 0..*data.first()? {
+        let h = take(7)?;
+        let rgb = u32::from_be_bytes([0, h[0], h[1], h[2]]);
+        let (nv, nf) = (u16::from_le_bytes([h[3], h[4]]) as usize, u16::from_le_bytes([h[5], h[6]]) as usize);
+        let points = take(nv * 6)?
+            .chunks(6)
+            .map(|p| [0, 2, 4].map(|o| i16::from_le_bytes([p[o], p[o + 1]]) as f32 / 1000.0))
+            .collect();
+        let ids: Vec<usize> = take(nf * 6)?.chunks(2).map(|i| u16::from_le_bytes([i[0], i[1]]) as usize).collect();
+        if ids.iter().any(|&i| i >= nv) {
+            return None;
+        }
+        out.push((rgb, Mesh { points, faces: ids.chunks(3).map(<[usize]>::to_vec).collect() }));
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_model_loads() {
+        let names = super::names();
+        assert!(names.len() > 200);
+        for n in names {
+            let parts = super::parts(n).unwrap_or_else(|| panic!("{n}"));
+            assert!(!parts.is_empty() && parts.iter().all(|p| !p.1.faces.is_empty()), "{n}");
+        }
+        for c in super::catalog().split(';') {
+            assert!(c.contains(':'));
+        }
+    }
 }

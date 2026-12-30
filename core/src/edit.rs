@@ -161,6 +161,63 @@ impl Mesh {
         Ok(())
     }
 
+    /// Satukan titik-titik ke tengahnya.
+    pub fn merge(&mut self, ids: &[usize]) -> Result<(), String> {
+        if ids.len() < 2 || ids.iter().any(|&i| i >= self.points.len()) {
+            return Err("pilih minimal 2 titik".into());
+        }
+        let center = ids.iter().fold([0.0; 3], |c, &i| add(c, self.points[i].map(|v| v / ids.len() as f32)));
+        self.points[ids[0]] = center;
+        let list: Vec<Vec<V>> = self
+            .faces
+            .iter()
+            .map(|f| f.iter().map(|&i| self.points[if ids.contains(&i) { ids[0] } else { i }]).collect())
+            .collect();
+        let next = Mesh::weld(list);
+        if next.faces.is_empty() {
+            return Err("mesh jadi kosong".into());
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Buat sisi dari titik terpilih, diurutkan melingkar dan menghadap keluar.
+    pub fn fill(&mut self, ids: &[usize]) -> Result<(), String> {
+        if ids.len() < 3 || ids.len() > 64 || ids.iter().any(|&i| i >= self.points.len()) {
+            return Err("pilih 3 sampai 64 titik".into());
+        }
+        let mean = |list: &mut dyn Iterator<Item = V>| {
+            let (mut c, mut n) = ([0.0; 3], 0.0);
+            for p in list {
+                c = add(c, p);
+                n += 1.0;
+            }
+            c.map(|v: f32| v / n)
+        };
+        let center = mean(&mut ids.iter().map(|&i| self.points[i]));
+        let all = mean(&mut self.points.iter().copied());
+        let d = |i: usize| [0, 1, 2].map(|k| self.points[i][k] - center[k]);
+        let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let u = d(ids[0]);
+        let mut n = ids.iter().map(|&i| cross(u, d(i))).max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b))).unwrap_or([0.0; 3]);
+        if dot(n, n) < 1e-10 {
+            return Err("titik segaris, tidak bisa jadi sisi".into());
+        }
+        if dot(n, [0, 1, 2].map(|k| center[k] - all[k])) < 0.0 {
+            n = n.map(|v| -v);
+        }
+        let l = dot(n, n).sqrt();
+        let v = cross(n.map(|x| x / l), u);
+        let mut face = ids.to_vec();
+        face.sort_by(|&a, &b| dot(d(a), v).atan2(dot(d(a), u)).total_cmp(&dot(d(b), v).atan2(dot(d(b), u))));
+        if self.faces.len() >= MAX_FACES {
+            return Err(format!("maksimal {MAX_FACES} sisi"));
+        }
+        self.faces.push(face);
+        Ok(())
+    }
+
     pub fn apply(&mut self, op: &str, f: usize, x: f32) -> Result<(), String> {
         if f >= self.faces.len() {
             return Err("sisi tidak ada".into());
@@ -245,6 +302,20 @@ mod tests {
         m.move_points(&[0], [0.0, 1.0, 0.0]).unwrap();
         assert!(m.move_points(&[99], [0.0; 3]).is_err());
         assert!(m.loop_cut(0, 99).is_err());
+    }
+
+    #[test]
+    fn merge_and_fill() {
+        let mut m = Mesh::weld(crate::render::outward(0));
+        let top = m.faces[1].clone();
+        m.apply("delete", 1, 0.0).unwrap();
+        m.fill(&[top[0], top[2], top[1], top[3]]).unwrap();
+        let n = normal(&m.corners(5));
+        assert!(n[2] > 0.99, "{n:?}");
+        m.merge(&m.faces[5].clone()).unwrap();
+        assert_eq!((m.points.len(), m.faces.len()), (5, 5));
+        assert!(m.merge(&[0]).is_err());
+        assert!(m.fill(&[0, 1]).is_err());
     }
 
     #[test]
