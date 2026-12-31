@@ -22,6 +22,7 @@ pub struct Shell {
     host: Host,
     logo: Option<egui::TextureHandle>,
     polled: f64,
+    studio: Option<super::studio_ui::Studio>,
     scanned: f64,
     ready: bool,
     started: Box<dyn Fn()>,
@@ -41,7 +42,7 @@ fn ago(t: SystemTime) -> String {
 impl Shell {
     pub fn new(dir: PathBuf, host: Host, started: Box<dyn Fn()>) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Shell { dir, editor: None, cards: Vec::new(), remove: None, home: Rc::default(), host, logo: None, polled: 0.0, scanned: -10.0, ready: false, started, message: String::new() }
+        Shell { dir, editor: None, cards: Vec::new(), remove: None, home: Rc::default(), host, logo: None, polled: 0.0, studio: None, scanned: -10.0, ready: false, started, message: String::new() }
     }
 
     fn path(&self, id: &str, ext: &str) -> PathBuf {
@@ -176,6 +177,9 @@ impl Shell {
             }
             (Some("pesan"), Some(message), _) => {
                 self.message = message.to_string();
+                if let Some(studio) = &mut self.studio {
+                    studio.message = message.to_string();
+                }
                 if let Some((_, app)) = &mut self.editor {
                     app.message = message.to_string();
                 }
@@ -205,6 +209,11 @@ impl Shell {
         p.image(logo.id(), at(26.0, 28.0, 36.0, 36.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         p.text(pos2(72.0, 46.0), Align2::LEFT_CENTER, "RuBlend", title(20.0), TEXT);
         button(ui, at(24.0, 88.0, 216.0, 46.0), I_HOME, "Project saya", true, true);
+        if button(ui, at(24.0, 196.0, 216.0, 46.0), I_FLARE, "Studio Efek", false, true) {
+            if let Some(folder) = self.dir.parent() {
+                self.studio = Some(super::studio_ui::Studio::new(folder.into(), self.host.clone()));
+            }
+        }
         if button(ui, at(24.0, 142.0, 216.0, 46.0), I_FOLDER_OPEN, "Ambil project lama", false, true) {
             (self.host)("lama", "1", "");
         }
@@ -335,6 +344,13 @@ impl eframe::App for Shell {
             self.scanned = -10.0;
         }
         self.inbox(ctx);
+        if let Some(studio) = &mut self.studio {
+            studio.show(ctx);
+            if studio.leave {
+                self.studio = None;
+            }
+            return;
+        }
         match &mut self.editor {
             Some((_, app)) => app.update(ctx, frame),
             None => {

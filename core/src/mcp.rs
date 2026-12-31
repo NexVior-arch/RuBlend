@@ -122,7 +122,7 @@ fn handle(text: &str) -> Option<String> {
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "rublend", "version": "0.38"}
+            "serverInfo": {"name": "rublend", "version": "0.39"}
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
@@ -195,6 +195,11 @@ fn tools() -> Vec<Value> {
         tool("edit_face", "Edit mode: op = extrude (value jarak), inset (0..0.95), move (jarak), scale (faktor), subdivide, delete.", "index:integer:! face:integer:! op:string:! value:number"),
         tool("move_vertex", "Edit mode: geser satu titik mesh (indeks dari list_faces) sejauh by.", "index:integer:! vertex:integer:! by:vec:!"),
         tool("loop_cut", "Edit mode: potongan melingkar mulai dari garis antara titik a dan b.", "index:integer:! a:integer:! b:integer:!"),
+        tool("fx_help", "Studio Efek: cara menulis tahap gambar. Baca dulu sebelum fx_draw.", ""),
+        tool("fx_draw", "Studio Efek: tambah tahap gambar 2D (satu baris per tahap, lihat fx_help). Gambar bertahap lalu cek dengan fx_view.", "ops:string:!"),
+        tool("fx_view", "Studio Efek: lihat gambar. step = hanya sampai tahap ke-n.", "step:integer"),
+        tool("fx_undo", "Studio Efek: batalkan tahap terakhir.", ""),
+        tool("fx_clear", "Studio Efek: kosongkan kanvas.", ""),
         tool("undo", "Batalkan satu perubahan.", ""),
     ]
 }
@@ -255,7 +260,28 @@ fn need_project(s: &mut Scene) -> Result<(), String> {
     if run(s, "id")?.is_empty() { Err("Buka project dulu di aplikasi.".into()) } else { Ok(()) }
 }
 
+fn effects(name: &str, a: &Args) -> Result<Value, String> {
+    let text_of = |t: String| json!({"type":"text","text":t});
+    Ok(match name {
+        "fx_help" => text_of(crate::studio::HELP.into()),
+        "fx_draw" => text_of(format!("OK, total {} tahap", crate::app::studio().add(text(a, "ops")?)?)),
+        "fx_undo" => text_of(crate::app::studio().undo().map(|_| "OK".to_string())?),
+        "fx_clear" => text_of(crate::app::studio().clear().map(|_| "OK".to_string())?),
+        "fx_view" => {
+            let steps = a.get("step").and_then(Value::as_u64).map_or(usize::MAX, |n| n as usize);
+            let px = crate::app::studio().render(steps);
+            let png = crate::render::png_rgba(&px, crate::studio::W, crate::studio::H);
+            json!({"type":"image","data":crate::material::base64(&png),"mimeType":"image/png"})
+        }
+        _ => return Err("tool tidak dikenal".into()),
+    })
+}
+
 fn call_content(s: &mut Scene, name: &str, a: &Args) -> Result<Value, String> {
+    // Studio Efek tidak butuh project 3D
+    if name.starts_with("fx_") {
+        return effects(name, a);
+    }
     need_project(s)?;
     match name {
         "screenshot" => {

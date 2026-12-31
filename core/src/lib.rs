@@ -12,4 +12,5 @@ pub mod material;
 pub mod mcp;
 mod photos;
 pub mod render;
+pub mod studio;
 pub mod scene;

@@ -293,6 +293,17 @@ pub fn obj(data: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn glb_keeps_textures() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        s.apply_preset(0, "Bata 1").unwrap();
+        let out = super::glb(&s.save());
+        let json = String::from_utf8_lossy(&out);
+        assert!(json.contains("baseColorTexture") && json.contains("image/png"));
+        assert_eq!(crate::glb::faces(&out).unwrap().len(), 12);
+    }
+
+    #[test]
     fn gpu_geometry() {
         for kind in 0..6 {
             let g = super::geometry(kind, "");
@@ -302,6 +313,98 @@ mod tests {
         }
         assert_eq!(super::geometry(6, ""), ";");
     }
+}
+
+/// GLB (glTF 2.0) dengan tekstur tertanam: satu file, bisa dibuka di Blender.
+pub fn glb(data: &str) -> Vec<u8> {
+    use serde_json::{json, Value};
+    let mut bin: Vec<u8> = Vec::new();
+    let (mut views, mut accessors, mut meshes, mut nodes, mut materials, mut textures, mut images) =
+        (Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new(), Vec::<Value>::new());
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let view = |bin: &mut Vec<u8>, views: &mut Vec<Value>, bytes: &[u8]| {
+        views.push(json!({"buffer":0,"byteOffset":bin.len(),"byteLength":bytes.len()}));
+        bin.extend_from_slice(bytes);
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        views.len() - 1
+    };
+    let lines: Vec<Vec<&str>> = data.lines().skip(1).map(|l| l.split(';').collect()).collect();
+    for it in items(data, 0) {
+        let (mut pos, mut normals, mut uv) = (Vec::<V>::new(), Vec::<V>::new(), Vec::<[f32; 2]>::new());
+        for face in faces_of(&it) {
+            let points: Vec<V> = face.iter().map(|&p| world(p, &it.v)).collect();
+            let n = normal(&points);
+            let t = uvs(&face, it.tile);
+            for i in 1..face.len() - 1 {
+                for k in [0, i, i + 1] {
+                    pos.push(points[k]);
+                    normals.push(n);
+                    uv.push([t[k][0] / 256.0, t[k][1] / 256.0]);
+                }
+            }
+        }
+        if pos.is_empty() {
+            continue;
+        }
+        let flat = |v: &[V]| v.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let (mut lo, mut hi) = (pos[0], pos[0]);
+        for p in &pos {
+            (0..3).for_each(|k| {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            });
+        }
+        let base = accessors.len();
+        for (bytes, kind, extra) in [
+            (flat(&pos), "VEC3", json!({"min":lo,"max":hi})),
+            (flat(&normals), "VEC3", json!({})),
+            (uv.iter().flatten().flat_map(|x| x.to_le_bytes()).collect(), "VEC2", json!({})),
+        ] {
+            let mut a = json!({"bufferView":view(&mut bin, &mut views, &bytes),"componentType":5126,"count":pos.len(),"type":kind});
+            if let (Some(a), Some(e)) = (a.as_object_mut(), extra.as_object()) {
+                a.extend(e.clone());
+            }
+            accessors.push(a);
+        }
+        let field = lines.iter().find(|f| f.get(1) == Some(&it.name.as_str()));
+        let value = |i: usize| field.and_then(|f| f.get(i)).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.5);
+        let color = [16, 8, 0].map(|b| (((it.color >> b) & 255) as f32 / 255.0).powf(2.2));
+        let mut pbr = json!({"baseColorFactor":[color[0],color[1],color[2],1.0],"roughnessFactor":value(3),"metallicFactor":value(4)});
+        if !used.contains_key(&it.tex) {
+            if let Some(px) = crate::material::rgb(&it.tex) {
+                let bytes = encode(&px.concat(), 256, 256);
+                images.push(json!({"bufferView":view(&mut bin, &mut views, &bytes),"mimeType":"image/png"}));
+                textures.push(json!({"source":images.len()-1}));
+                used.insert(it.tex.clone(), textures.len() - 1);
+            }
+        }
+        if let Some(t) = used.get(&it.tex) {
+            pbr["baseColorTexture"] = json!({"index":t});
+        }
+        materials.push(json!({"name":it.name,"doubleSided":true,"pbrMetallicRoughness":pbr}));
+        meshes.push(json!({"primitives":[{"attributes":{"POSITION":base,"NORMAL":base+1,"TEXCOORD_0":base+2},"material":materials.len()-1}]}));
+        nodes.push(json!({"name":it.name,"mesh":meshes.len()-1}));
+    }
+    let mut doc = json!({"asset":{"version":"2.0","generator":"RuBlend"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"materials":materials,"accessors":accessors,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]});
+    if !textures.is_empty() {
+        doc["textures"] = json!(textures);
+        doc["images"] = json!(images);
+    }
+    let mut text = doc.to_string().into_bytes();
+    while text.len() % 4 != 0 {
+        text.push(b' ');
+    }
+    let mut out = b"glTF".to_vec();
+    for n in [2u32, (28 + text.len() + bin.len()) as u32, text.len() as u32, 0x4e4f_534a] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(text);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(0x004e_4942u32.to_le_bytes());
+    out.extend(bin);
+    out
 }
 
 struct Camera {
@@ -529,8 +632,16 @@ fn crc(data: &[u8]) -> u32 {
 
 /// RGB mentah jadi PNG.
 fn encode(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
+    encode_channels(rgb, w, h, 3)
+}
+
+pub fn png_rgba(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    encode_channels(rgba, w, h, 4)
+}
+
+fn encode_channels(rgb: &[u8], w: usize, h: usize, channels: usize) -> Vec<u8> {
     let mut raw = Vec::with_capacity(h * (w * 3 + 1));
-    for row in rgb.chunks(w * 3) {
+    for row in rgb.chunks(w * channels) {
         raw.push(0);
         raw.extend_from_slice(row);
     }
@@ -541,7 +652,7 @@ fn encode(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
         out.extend_from_slice(&body);
         out.extend_from_slice(&crc(&body).to_be_bytes());
     };
-    let head = [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
+    let head = [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, if channels == 4 { 6 } else { 2 }, 0, 0, 0]].concat();
     chunk(b"IHDR", &head);
     chunk(b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9));
     chunk(b"IEND", &[]);

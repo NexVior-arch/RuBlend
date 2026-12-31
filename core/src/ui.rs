@@ -15,6 +15,8 @@ mod dashboard;
 pub use dashboard::Shell;
 #[path = "edit_ui.rs"]
 mod edit_ui;
+#[path = "studio_ui.rs"]
+mod studio_ui;
 
 /// Permintaan ke Android (RustUi.minta): (apa, a, b) -> jawaban.
 pub type Host = std::rc::Rc<dyn Fn(&str, &str, &str) -> String>;
@@ -179,7 +181,9 @@ enum Tool {
 pub struct App {
     target: V,
     solo: bool,
-    clay: bool,
+    /// true = viewport tanpa tekstur (ringan); render dan export tetap bertekstur
+    solid: bool,
+    averages: HashMap<String, u32>,
     flat: bool,
     measure: bool,
     autokey: bool,
@@ -324,7 +328,8 @@ impl App {
         let mut app = App {
             target: [0.0; 3],
             solo: false,
-            clay: false,
+            solid: !file.as_ref().and_then(|f| f.parent()?.parent()).is_some_and(|d| d.join("tekstur_on").exists()),
+            averages: HashMap::new(),
             flat: false,
             measure: false,
             autokey: false,
@@ -474,7 +479,9 @@ impl App {
                 }
                 continue;
             }
-            let texture = if self.clay { None } else { self.texture(&ctx, &tex) };
+            let texture = if self.solid { None } else { self.texture(&ctx, &tex) };
+            // mode solid: satu warna rata-rata dari teksturnya
+            let average = if self.solid && !tex.is_empty() { Some(self.average(&tex)) } else { None };
             let key = format!("{kind}{mesh}");
             self.geo.entry(key.clone()).or_insert_with(|| {
                 let raw = data(&format!("geom {kind}\n{mesh}")).unwrap_or_default();
@@ -490,7 +497,7 @@ impl App {
             });
             let it = &self.items[n];
             let (tris, edges) = &self.geo[&key];
-            let level = if tris.len() > 400 { 0 } else if tris.len() > 60 { 1 } else if texture.is_none() { 2 } else { 3 };
+            let level = if tris.len() > 400 { 0 } else if tris.len() > 60 { u8::from(!self.solid) } else if texture.is_none() { 2 } else { 3 };
             for copy in 0..it.array.clamp(1, 10) {
                 for side in 0..(1 + it.mirror as u32) {
                     let mut v = base;
@@ -508,8 +515,8 @@ impl App {
                             let diffuse = (-0.4 * q[0] + 0.65 * q[1] + 0.65 * q[2]).max(0.0) / 1.0;
                             let spec = q[2].max(0.0).powf(4.0 + 60.0 * (1.0 - it.rough)) * (1.0 - it.rough) * (0.15 + 0.35 * it.metal);
                             let light = if self.flat { 1.0 } else { 0.38 + 0.62 * diffuse };
-                            let spec = if self.flat || self.clay { 0.0 } else { spec };
-                            let paint = if self.clay { 0xb8b8b8 } else { it.color };
+                            let spec = if self.flat || self.solid { 0.0 } else { spec };
+                            let paint = average.unwrap_or(it.color);
                             let c = |s: u32| ((((paint >> s) & 255) as f32 * light + 255.0 * spec).min(255.0)) as u8;
                             Color32::from_rgb(c(16), c(8), c(0))
                         };
@@ -655,7 +662,7 @@ impl App {
         let logo = self.logo.get_or_insert_with(|| logo_texture(ui.ctx()));
         p.image(logo.id(), at(86.0, 26.0, 30.0, 30.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         p.text(pos2(120.0, 41.0), Align2::LEFT_CENTER, "RuBlend", title(16.0), TEXT);
-        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Ke Dashboard", "quit")]);
+        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export GLB (dengan tekstur)", "export glb"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Ke Dashboard", "quit")]);
         let (i, frame) = (self.selected, self.frame);
         let grouped = self.items.get(i).is_some_and(|it| !it.group.is_empty());
         let edit = [("Undo".to_string(), "undo".to_string()), ("Redo".into(), "redo".into()), ("Duplikat".into(), format!("{} {i}", if grouped { "gdup" } else { "duplicate" })), ("Hapus".into(), format!("{} {i}", if grouped { "gdelete" } else { "delete" }))];
@@ -738,6 +745,26 @@ impl App {
         }
     }
 
+    fn set_solid(&mut self, solid: bool) {
+        self.solid = solid;
+        let Some(folder) = self.file.as_ref().and_then(|f| f.parent()?.parent()) else { return };
+        let mark = folder.join("tekstur_on");
+        let result = if solid { std::fs::remove_file(mark).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) } else { std::fs::write(mark, "") };
+        if let Err(e) = result {
+            self.message = format!("gagal menyimpan setelan: {e}");
+        }
+    }
+
+    fn average(&mut self, id: &str) -> u32 {
+        *self.averages.entry(id.to_string()).or_insert_with(|| {
+            let Some(bmp) = data(&format!("thumb {id}")).and_then(|s| decode_base64(&s)) else { return 0xb8b8b8 };
+            let pixels = bmp.get(54..).unwrap_or_default().chunks_exact(3);
+            let n = pixels.len().max(1) as u32;
+            let sum = pixels.fold([0u32; 3], |s, p| [s[0] + p[2] as u32, s[1] + p[1] as u32, s[2] + p[0] as u32]);
+            ((sum[0] / n) << 16) | ((sum[1] / n) << 8) | (sum[2] / n)
+        })
+    }
+
     fn center(&self) -> V {
         if self.selected < self.items.len() {
             let v = self.pose(self.selected);
@@ -805,6 +832,7 @@ impl App {
         let Some(saved) = data("save") else { return };
         let bytes = match kind {
             "m3d" => Some(saved.into_bytes()),
+            "glb" => data(&format!("glb\n{saved}")).and_then(|s| decode_base64(&s)),
             "obj" => data(&format!("obj\n{saved}")).map(String::into_bytes),
             "py" => data(&format!("blender\n{saved}")).map(String::into_bytes),
             _ => data(&format!("png {}\n{saved}", self.frame)).and_then(|s| decode_base64(&s)),
@@ -950,11 +978,14 @@ impl App {
         if button(ui, at(x + 122.0, 83.0, 48.0, 48.0), I_GRID_4X4, "", self.wire, true) {
             self.wire = true;
         }
-        if button(ui, at(x + 174.0, 83.0, 48.0, 48.0), I_CIRCLE, "", !self.wire, true) {
+        // lingkaran = solid (ringan), setengah lingkaran = dengan tekstur
+        if button(ui, at(x + 174.0, 83.0, 48.0, 48.0), I_CIRCLE, "", !self.wire && self.solid, true) {
             self.wire = false;
+            self.set_solid(true);
         }
-        if button(ui, at(x + 226.0, 83.0, 48.0, 48.0), I_CONTRAST, "", self.clay, true) {
-            self.clay = !self.clay;
+        if button(ui, at(x + 226.0, 83.0, 48.0, 48.0), I_CONTRAST, "", !self.wire && !self.solid, true) {
+            self.wire = false;
+            self.set_solid(false);
         }
         if button(ui, at(x + 278.0, 83.0, 46.0, 48.0), I_FLARE, "", self.flat, true) {
             self.flat = !self.flat;

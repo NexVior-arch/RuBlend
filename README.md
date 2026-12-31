@@ -7,7 +7,7 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.38). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.39). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
 
 ## Preview
 
@@ -63,6 +63,14 @@ Edit mode, sculpt mode, UV editor, texture paint and rigging screens.
 ## Native UI
 
 The app starts in an egui interface written in Rust: a project dashboard with preview cards, and an editor with viewport, edit mode, outliner, transform, materials, modifiers, library, timeline, import/export and MCP. The previous HTML editor is still available from the dashboard. Projects from earlier versions are copied over with **Ambil project lama**. Try it on desktop with `cargo run --example desktop_ui` inside `core/` (Android dialogs are not available there).
+
+## Solid and textured viewport
+
+The viewport is **solid** by default to stay fast. Switch to textures with the half-filled circle button. PNG renders and GLB export include textures in either mode.
+
+## Effect studio
+
+A layered 2D canvas (960×540) for visual effects: brush, shapes, gradients, lightning, particles, smoke, blur, glow and noise, with blend modes. Every action is a saved step that can be replayed. MCP tools (`fx_help`, `fx_draw`, `fx_view`, `fx_undo`, `fx_clear`) let an AI draw step by step. Export as PNG.
 
 ## MCP server
 

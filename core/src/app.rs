@@ -20,10 +20,49 @@ pub(crate) fn autosave(scene: &Scene) {
     }
 }
 
+static STUDIO: OnceLock<Mutex<crate::studio::Doc>> = OnceLock::new();
+
+pub(crate) fn studio() -> MutexGuard<'static, crate::studio::Doc> {
+    STUDIO.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// "fx open <file>", "fx add\n<tahap>", "fx undo|redo|clear|version|count|ops", "fx rgba <n>", "fx png <n>"
+fn effects(head: &str, body: &str) -> String {
+    let mut words = head.split_whitespace().skip(1);
+    let verb = words.next().unwrap_or("");
+    let mut doc = studio();
+    let steps = |w: Option<&str>| w.and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
+    let result: Result<String, String> = match verb {
+        "open" => {
+            doc.open(head.splitn(3, ' ').nth(2).unwrap_or(""));
+            Ok(String::new())
+        }
+        "add" => doc.add(body).map(|n| n.to_string()),
+        "undo" => doc.undo().map(|_| String::new()),
+        "redo" => doc.redo().map(|_| String::new()),
+        "clear" => doc.clear().map(|_| String::new()),
+        "version" => Ok(doc.version.to_string()),
+        "count" => Ok(doc.ops.len().to_string()),
+        "ops" => Ok(doc.ops.join("\n")),
+        "rgba" => Ok(crate::material::base64(&doc.render(steps(words.next())))),
+        "png" => {
+            let px = doc.render(steps(words.next()));
+            Ok(crate::material::base64(&crate::render::png_rgba(&px, crate::studio::W, crate::studio::H)))
+        }
+        _ => Err("perintah fx tidak dikenal".into()),
+    };
+    match result {
+        Ok(d) => format!("ok\n{d}"),
+        Err(e) => format!("err\n{e}"),
+    }
+}
+
 pub fn command(input: &str) -> String {
     let (head, body) = input.split_once('\n').unwrap_or((input, ""));
     let mut words = head.split_whitespace();
     match words.next() {
+        Some("fx") => effects(head, body),
+        Some("glb") => format!("ok\n{}", crate::material::base64(&crate::render::glb(body))),
         Some("autosave") => {
             let path = head.trim_start_matches("autosave").trim();
             *AUTOSAVE.lock().unwrap_or_else(|e| e.into_inner()) = (!path.is_empty()).then(|| path.into());
