@@ -122,7 +122,7 @@ fn handle(text: &str) -> Option<String> {
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "rublend", "version": "0.39"}
+            "serverInfo": {"name": "rublend", "version": "0.40"}
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),

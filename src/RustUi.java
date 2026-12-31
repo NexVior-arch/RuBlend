@@ -6,24 +6,21 @@ import java.io.File;
 /** Layar utama: UI egui (core/src/ui.rs), di proses terpisah. Proses dimatikan saat ditutup supaya pembukaan berikutnya bersih. */
 public class RustUi extends NativeActivity{
  protected void onCreate(Bundle st){
-  /* tanda "rust_start" dihapus Rust setelah layar pertama. Masih ada = terakhir kali gagal: pakai editor lama. */
-  File tanda=new File(getFilesDir(),"rust_start");boolean gagal=tanda.exists();
-  try{if(gagal)tanda.delete();else tanda.createNewFile();}catch(java.io.IOException e){android.util.Log.w("RuBlend",e);}
   super.onCreate(st);
-  if(gagal){android.widget.Toast.makeText(this,"Tampilan baru gagal dibuka, pakai editor lama.",1).show();bukaLama(false);finish();}
+  /* project versi lama dipindahkan sekali, tanpa tampilan */
+  if(!new File(getFilesDir(),"pindah_selesai").exists())startActivity(new Intent(this,Pindah.class));
  }
  private Relay relay;
  private android.content.SharedPreferences pref(){return getSharedPreferences("mcp",MODE_MULTI_PROCESS);}
  private String token(){String t=pref().getString("token",null);
   if(t==null){byte[] r=new byte[18];new java.security.SecureRandom().nextBytes(r);t=android.util.Base64.encodeToString(r,11);pref().edit().putString("token",t).commit();}
   return t;}
- private String domain(){return pref().getString("domain","");}
+ private String domain(){return pref().getString("domain","mcp.rublend.my.id");}
  private boolean lewatRelay(){return relay!=null&&relay.jalan();}
 
  /** Satu pintu untuk permintaan dari Rust (core/src/ui.rs). Dipanggil dari thread native. */
  public String minta(String apa,final String a,final String b){try{
-  if(apa.equals("lama"))bukaLama(a.equals("1"));
-  else if(apa.equals("mcp")){
+  if(apa.equals("mcp")){
    if(lewatRelay()||Integer.parseInt(Core.data("mcp port"))>0){Core.data("mcp stop");if(relay!=null)relay.stop();}
    else if(domain().length()>0){relay=new Relay("https://"+domain(),token());relay.start();}
    else Core.data("mcp start 8742 "+token());}
@@ -35,7 +32,7 @@ public class RustUi extends NativeActivity{
   else if(apa.equals("token"))salin(token());
   else if(apa.equals("domain"))runOnUiThread(new Runnable(){public void run(){ketik("Domain relay (kosong = lokal)",domain(),new Terima(){public void teks(String t){
      pref().edit().putString("domain",t.trim().replaceFirst("^https?://","").replaceAll("/+$","")).commit();}});}});
-  else if(apa.equals("tanya"))runOnUiThread(new Runnable(){public void run(){ketik(a.equals("move")?"Geser X Y Z":a.startsWith("obj:")?"Nama objek":"Nama project",b,new Terima(){public void teks(String t){hasil("nama\n"+a+"\n"+t.replace('\n',' '));}});}});
+  else if(apa.equals("tanya"))runOnUiThread(new Runnable(){public void run(){ketik(a.equals("move")?"Geser X Y Z":a.startsWith("obj:")?"Nama objek":a.startsWith("mat:")?"Nama material":a.startsWith("grp:")?"Nama grup":"Nama project",b,new Terima(){public void teks(String t){hasil("nama\n"+a+"\n"+t.replace('\n',' '));}});}});
   else if(apa.equals("import"))runOnUiThread(new Runnable(){public void run(){
    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),1);}});
   else if(apa.equals("ekspor"))runOnUiThread(new Runnable(){public void run(){
@@ -73,8 +70,5 @@ public class RustUi extends NativeActivity{
    }
   }catch(Exception e){hasil("pesan\nGagal: "+String.valueOf(e.getMessage()).replace('\n',' '));}
  }
- /** Dipanggil juga kalau layar Rust gagal dibuka. */
- public void bukaLama(final boolean pindah){runOnUiThread(new Runnable(){public void run(){
-  startActivity(new Intent(RustUi.this,Ui.class).putExtra("pindah",pindah));}});}
  protected void onDestroy(){super.onDestroy();System.exit(0);}
 }

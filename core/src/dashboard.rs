@@ -209,16 +209,10 @@ impl Shell {
         p.image(logo.id(), at(26.0, 28.0, 36.0, 36.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         p.text(pos2(72.0, 46.0), Align2::LEFT_CENTER, "RuBlend", title(20.0), TEXT);
         button(ui, at(24.0, 88.0, 216.0, 46.0), I_HOME, "Project saya", true, true);
-        if button(ui, at(24.0, 196.0, 216.0, 46.0), I_FLARE, "Studio Efek", false, true) {
+        if button(ui, at(24.0, 142.0, 216.0, 46.0), I_FLARE, "Studio Efek", false, true) {
             if let Some(folder) = self.dir.parent() {
                 self.studio = Some(super::studio_ui::Studio::new(folder.into(), self.host.clone()));
             }
-        }
-        if button(ui, at(24.0, 142.0, 216.0, 46.0), I_FOLDER_OPEN, "Ambil project lama", false, true) {
-            (self.host)("lama", "1", "");
-        }
-        if button(ui, at(24.0, screen.height() - 72.0, 216.0, 46.0), I_SETTINGS, "Editor lama & MCP", false, true) {
-            (self.host)("lama", "0", "");
         }
         p.text(pos2(280.0, 46.0), Align2::LEFT_CENTER, "Lanjutkan kerja", title(24.0), TEXT);
         let new = at(screen.width() - 208.0, 22.0, 188.0, 48.0);
@@ -239,7 +233,7 @@ impl Shell {
                 let (r, _) = ui.allocate_exact_size(vec2(area.width() - 20.0, 300.0), Sense::hover());
                 panel(ui.painter(), r);
                 ui.painter().text(r.center() - vec2(0.0, 34.0), Align2::CENTER_CENTER, "Belum ada project", title(20.0), TEXT);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, "Buat yang baru, atau ambil project dari editor lama.", body(14.0), DIM);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, "Ketuk Project baru untuk mulai.", body(14.0), DIM);
                 let b = Rect::from_center_size(r.center() + vec2(0.0, 54.0), vec2(190.0, 46.0));
                 ui.painter().rect_filled(b, 10.0, BLUE);
                 create |= button(ui, b, I_ADD, "Project baru", true, true);

@@ -678,7 +678,7 @@ impl App {
             cmd = Some("redo".into());
         }
         if button(ui, at(526.0, 19.0, 40.0, 44.0), I_SETTINGS, "", false, true) {
-            (self.host)("lama", "0", "");
+            ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("mcp"), true));
         }
 
         let right = side - 12.0;
@@ -693,7 +693,7 @@ impl App {
         cmd = menu(ui, at(right - 96.0, 22.0, 40.0, 38.0), "", "Add", false, &add).or(cmd);
         cmd = library_menu(ui, at(right - 190.0, 66.0, 1.0, 1.0)).or(cmd);
         let mut object = edit[2..].to_vec();
-        object.extend([("Ganti nama", "rename"), ("Hapus keyframe di frame ini", "unkey")]);
+        object.extend([("Ganti nama", "rename"), ("Masuk grup", "group"), ("Keluar grup", "ungroup"), ("Hapus keyframe di frame ini", "unkey")]);
         cmd = menu(ui, at(right - 56.0, 22.0, 52.0, 38.0), "", "Object", false, &object).or(cmd);
 
         match cmd.as_deref() {
@@ -709,6 +709,12 @@ impl App {
                     (self.host)("tanya", &format!("obj:{}", self.selected), &it.name);
                 }
             }
+            Some("group") => {
+                if let Some(it) = self.items.get(self.selected) {
+                    (self.host)("tanya", &format!("grp:{}", self.selected), &it.group);
+                }
+            }
+            Some("ungroup") => self.run(&format!("group {}", self.selected)),
             Some("unkey") => {
                 self.run(&format!("unkey {} {}", self.selected, self.frame));
             }
@@ -817,7 +823,11 @@ impl App {
     }
 
     pub(super) fn answer(&mut self, key: &str, text: &str) {
-        if let Some(i) = key.strip_prefix("obj:") {
+        if let Some(i) = key.strip_prefix("mat:") {
+            self.run(&format!("savemat {i} {}", text.trim()));
+        } else if let Some(i) = key.strip_prefix("grp:") {
+            self.run(&format!("group {i} {}", text.trim()));
+        } else if let Some(i) = key.strip_prefix("obj:") {
             self.run(&format!("name {i} {}", text.trim()));
         } else if key == "move" {
             let n: Vec<f32> = text.split_whitespace().filter_map(|x| x.replace(',', ".").parse().ok()).collect();
@@ -1172,6 +1182,14 @@ impl App {
                 }
             });
             ui.add_space(8.0);
+            if ui.add_sized([area.width() - 12.0, 36.0], egui::Button::new("Simpan material ini")).clicked() {
+                (self.host)("tanya", &format!("mat:{i}"), "");
+            }
+            for name in data("saved").unwrap_or_default().split(',').filter(|n| !n.is_empty()) {
+                if ui.button(format!("Hapus simpanan: {name}")).clicked() {
+                    cmd = Some(format!("delmat {name}"));
+                }
+            }
             let rgb = (color & 0xffffff) as i32 | (0xff00_0000u32 as i32);
             if let Some(r) = self.slide(ui, 1, rough, 0.0..=1.0, "Roughness") {
                 cmd = Some(format!("mat {i} {rgb} {r} {metal}"));

@@ -7,62 +7,28 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.39). It is not affiliated with Blender or the Blender Foundation. Parts of the interface are design previews, clearly marked below. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.40). It is not affiliated with Blender or the Blender Foundation. The in-app text is partly in Indonesian.
 
 ## Preview
 
-Rendered on a desktop browser from the app's UI source, not captured on a phone.
+Rendered on a desktop build of the same Rust interface.
 
-![3D editor](docs/landscape_3d_editor.png)
+![Editor](docs/editor.png)
 
-### Materials and textures
-
-Rendered by the editor running on the Rust core.
-
-![Materials](docs/materials.png)
-
-| Home | MCP server |
+| Project dashboard | Effect studio |
 |---|---|
-| ![Home](docs/home_dashboard.png) | ![MCP](docs/mcp_server_settings.png) |
-
-| Edit mode (preview) | Sculpt mode (preview) |
-|---|---|
-| ![Edit](docs/edit_mode.png) | ![Sculpt](docs/sculpt_mode.png) |
-
-| UV editor (preview) | Texture paint (preview) | Rigging (preview) |
-|---|---|---|
-| ![UV](docs/split_screen_uv_editor.png) | ![Paint](docs/texture_paint_editor.png) | ![Rig](docs/rigging_weight_paint.png) |
+| ![Dashboard](docs/dashboard.png) | ![Effect studio](docs/studio.png) |
 
 ## Features
 
-### Working
-- **Projects**: create, rename, delete, import and export `.m3d` files
-- **Primitives**: cube, sphere, cylinder, cone, torus, plane
-- **3D library**: 260+ CC0 models by Quaternius and Kenney (furniture, nature, vehicles, buildings, food, weapons, characters)
-- **Transform**: move, rotate and scale by touch; orbit and pinch to zoom
-- **Outliner**: select and hide objects; duplicate and delete
-- **Materials**: photo textures from ambientCG (CC0) and plain metals and plastics, with roughness, metallic and tiling controls
-- **Custom textures**: the AI can generate procedural patterns through MCP
-- **Animation**: keyframes, timeline scrubbing, playback at 24 fps
-- **Undo / redo**
-- **Edit mode** (Object menu, then Edit mesh): drag faces, edges and vertices with a finger, multi-select, X/Y/Z axis lock, extrude, inset, scale, subdivide, delete, loop cut, merge and fill
-- **Modifiers**: array and mirror along X
-- **OBJ and GLB import** (geometry only, up to 5,000 faces; compressed GLB is not supported)
-- **GPU viewport** (WebGL): smooth shading, roughness and metallic, mipmapped textures; geometry comes from Rust, with a 2D canvas fallback
-- **Typed transform values**, groups (move, scale, duplicate, delete)
-- **Sun light and camera**
-- **Export**: `.m3d`, OBJ, Blender Python script, PNG render
-- **MCP server**: local or through your own Cloudflare relay
-
-### Classic native editor
-Long-press the logo and choose *OK* to open the OpenGL ES 2 editor. It adds sun and camera objects, groups, templates, and export to `.obj`, a Blender Python script, or a `.blend` build script for Colab.
-
-### Design previews (not functional yet)
-Edit mode, sculpt mode, UV editor, texture paint and rigging screens.
-
-## Native UI
-
-The app starts in an egui interface written in Rust: a project dashboard with preview cards, and an editor with viewport, edit mode, outliner, transform, materials, modifiers, library, timeline, import/export and MCP. The previous HTML editor is still available from the dashboard. Projects from earlier versions are copied over with **Ambil project lama**. Try it on desktop with `cargo run --example desktop_ui` inside `core/` (Android dialogs are not available there).
+- **Dashboard**: project cards with preview images; continue, rename, duplicate, delete
+- **Modeling**: primitives, edit mode (faces, edges, vertices: drag, extrude, inset, scale, subdivide, delete, loop cut, merge, fill), array and mirror, groups
+- **Library**: 260+ CC0 models and 48 photo textures ([ASSETS.md](ASSETS.md))
+- **Materials**: presets, roughness, metallic, tiling, saved materials
+- **Animation**: keyframes, auto-key, timeline and playback
+- **Viewport**: solid by default, textured on demand, wireframe, sun light, camera
+- **Files**: import OBJ, GLB and `.m3d`; export `.m3d`, GLB (with textures), OBJ, Blender script and PNG
+- **Effect studio** and a built-in **MCP server**
 
 ## Solid and textured viewport
 
@@ -103,17 +69,16 @@ The app must stay open while the AI works. **Treat the token and URL like a pass
 
 | Part | Language | Role |
 |---|---|---|
-| `core/` | Rust | Scene model, `.m3d` format, undo/redo, asset library, materials and textures, MCP server, preview and OBJ rendering; called through JNI |
-| `src/` | Java | Android activities, relay client, native OpenGL editor |
-| `design/` | HTML / JavaScript | Interface shown in a WebView |
+| `core/` | Rust | Interface (egui), scene, edit mode, rendering, import/export, effect studio, MCP server |
+| `src/` | Java | Android glue: file pickers, dialogs, relay client, migration of old projects |
 | `relay/` | JavaScript / SQL | Optional Cloudflare Worker relay |
-| `tools/` | Node.js / shell | Asset and native library build |
+| `tools/` | Shell / Node.js | Native library build and asset packing |
 
-The native editor keeps its own scene in Java and does not use the Rust core.
+The relay domain defaults to the author's (`mcp.rublend.my.id`); change it in the MCP window, or clear it to use a local server.
 
 ## Build
 
-Requirements (Ubuntu 24.04): Node.js, Rust with `rustup`, Android NDK, a JDK, and:
+Requirements (Ubuntu 24.04): Rust with `rustup`, Android NDK, a JDK, and:
 
 ```bash
 sudo apt-get install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
@@ -123,7 +88,7 @@ export ANDROID_NDK_HOME=/path/to/ndk
 bash build.sh   # output: out/RuBlend.apk
 ```
 
-GitHub Actions builds every push to `main` and publishes the APK to Releases. It expects a `KEYSTORE_B64` secret containing your base64-encoded keystore (store password `android`).
+GitHub Actions builds every push to `main`. It expects a `KEYSTORE_B64` secret with your base64-encoded keystore (store password `android`). Try the interface on desktop with `cargo run --example desktop_ui` inside `core/`.
 
 ## Contributing
 
