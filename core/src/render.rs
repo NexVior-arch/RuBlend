@@ -65,6 +65,12 @@ fn mesh(kind: usize) -> Vec<Face> {
 #[derive(Clone)]
 struct Item {
     mesh: String,
+    bind: String,
+    /// (sisi lokal, sisi di dunia setelah array/mirror/tulang)
+    placed: Vec<(Face, Face)>,
+    rough: f32,
+    shapes: String,
+    metal: f32,
     kind: usize,
     name: String,
     color: u32,
@@ -84,45 +90,68 @@ fn floats(s: &str) -> Option<[f32; 9]> {
 
 /// frame <= 0 berarti transform dasar; selain itu keyframe diinterpolasi.
 fn items(data: &str, frame: i64) -> Vec<Item> {
-    data.lines().skip(1).filter_map(|line| {
+    // tulang dulu: objek yang diikat butuh posenya
+    let bones: Vec<crate::rig::Bone> = data.lines().skip(1).filter_map(|line| {
+        let f: Vec<&str> = line.split(';').collect();
+        if f.first() != Some(&"9") {
+            return None;
+        }
+        let mut pose = floats(f.get(5)?)?;
+        if frame > 0 {
+            pose = crate::rig::sample(&keys(f.get(6)?), frame as f32).unwrap_or(pose);
+        }
+        crate::rig::Bone::parse(f.get(1)?, f.get(10)?, pose)
+    }).collect();
+    let mats = crate::rig::matrices(&bones);
+    let mut list: Vec<Item> = data.lines().skip(1).filter_map(|line| {
         let f: Vec<&str> = line.split(';').collect();
         if f.len() < 7 || f.get(7) == Some(&"1") {
             return None;
         }
         let mut v = floats(f[5])?;
         if frame > 0 {
-            let mut keys: Vec<(i64, [f32; 9])> = f[6].split('|').filter_map(|k| {
-                let (n, t) = k.split_once(':')?;
-                Some((n.parse().ok()?, floats(t)?))
-            }).collect();
-            keys.sort_by_key(|k| k.0);
-            let before = keys.iter().rev().find(|k| k.0 <= frame).or(keys.first());
-            let after = keys.iter().find(|k| k.0 >= frame).or(keys.last());
-            if let (Some(a), Some(b)) = (before, after) {
-                let t = if a.0 == b.0 { 0.0 } else { (frame - a.0) as f32 / (b.0 - a.0) as f32 };
-                for i in 0..9 {
-                    v[i] = a.1[i] + (b.1[i] - a.1[i]) * t;
-                }
-            }
+            v = crate::rig::sample(&keys(f[6]), frame as f32).unwrap_or(v);
         }
-        let mut extra = f.get(9).copied().unwrap_or("").split(',');
         let extras: Vec<&str> = f.get(9).copied().unwrap_or("").split(',').collect();
         let item = Item {
             mesh: f.get(10).copied().unwrap_or("").to_string(),
+            bind: f.get(11).copied().unwrap_or("").to_string(),
+            placed: Vec::new(),
+            shapes: f.get(12).copied().unwrap_or("").to_string(),
+            rough: f[3].parse().unwrap_or(0.5),
+            metal: f[4].parse().unwrap_or(0.0),
             kind: f[0].parse().ok()?,
             name: f[1].to_string(),
             color: f[2].parse::<i32>().ok()? as u32,
             v,
-            tex: extra.next().unwrap_or("").to_string(),
-            tile: extra.next().and_then(|t| t.parse().ok()).unwrap_or(1.0),
+            tex: extras.first().copied().unwrap_or("").to_string(),
+            tile: extras.get(1).and_then(|t| t.parse().ok()).unwrap_or(1.0),
         };
         Some(variants(item, &extras))
-    }).flatten().collect()
+    }).flatten().collect();
+    for it in &mut list {
+        if it.kind == 11 {
+            it.placed = particles(&it.v, frame);
+            continue;
+        }
+        let shapes = crate::shape::parse(&it.shapes);
+        it.placed = faces_of(it)
+            .into_iter()
+            .map(|face| {
+                let placed = face.iter().map(|&p| {
+                    let w = world(crate::shape::apply(&shapes, frame as f32, p), &it.v);
+                    if frame > 0 { crate::rig::deform(&it.bind, &bones, &mats, w) } else { w }
+                }).collect();
+                (face, placed)
+            })
+            .collect();
+    }
+    list
 }
 
 /// Array dan mirror, sama dengan editor lama.
 fn variants(item: Item, extras: &[&str]) -> Vec<Item> {
-    if item.kind == 6 || item.kind == 7 {
+    if matches!(item.kind, 6 | 7 | 10 | 11) {
         return vec![item];
     }
     let array = extras.get(3).and_then(|x| x.parse::<u32>().ok()).unwrap_or(1).clamp(1, 10);
@@ -161,6 +190,73 @@ fn custom(data: &str) -> Vec<Face> {
 
 fn faces_of(it: &Item) -> Vec<Face> {
     if it.kind == 8 { custom(&it.mesh) } else { mesh(it.kind) }
+}
+
+fn keys(text: &str) -> Vec<crate::rig::Key> {
+    crate::rig::parse_keys(text)
+}
+
+/// Air mancur 80 partikel, umur 48 frame, berulang. Scale: x = sebaran, y = tinggi, z = ukuran.
+/// Dihitung dari nomor frame saja, jadi hasilnya selalu sama.
+fn particles(v: &[f32; 9], frame: i64) -> Vec<(Face, Face)> {
+    let size = 0.06 * v[8].abs();
+    (0..80u32).flat_map(|n| {
+        let rnd = |salt: u32| (n.wrapping_mul(2654435761).wrapping_add(salt).wrapping_mul(2246822519) >> 16) as f32 / 65535.0;
+        let age = ((frame as f32 + n as f32 * 0.6) % 48.0) / 48.0;
+        let (angle, reach) = (rnd(1) * std::f32::consts::TAU, rnd(7919) * v[6]);
+        let c = [angle.cos() * reach * age, v[7] * (0.7 + 0.3 * rnd(104729)) * 4.0 * age * (1.0 - 0.75 * age), angle.sin() * reach * age];
+        let p: [V; 4] = [[1., 1., 1.], [-1., -1., 1.], [-1., 1., -1.], [1., -1., -1.]]
+            .map(|d: V| std::array::from_fn(|k| c[k] + d[k] * size));
+        [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]].map(|f| {
+            let local: Face = f.iter().map(|&i| p[i]).collect();
+            // ikut posisi dan rotasi emitter, bukan skalanya
+            let placed: Face = local.iter().map(|&q| world(q, &[v[0], v[1], v[2], v[3], v[4], v[5], 1.0, 1.0, 1.0])).collect();
+            (local, placed)
+        })
+    }).collect()
+}
+
+/// Opsi tambahan untuk screenshot MCP; default mati.
+#[derive(Clone, Copy, Default)]
+pub struct Fx { pub wireframe: bool, pub uv_checker: bool, pub ggx: bool, pub shadows: bool, pub dof: f32 }
+thread_local!(pub static FX: std::cell::Cell<Fx> = Default::default());
+
+const SHADOW: usize = 512;
+
+/// Peta kedalaman ortografis dari arah cahaya. Hasil: (peta, titik -> (x, y, jarak)).
+fn shadow_map(items: &[Item], dir: V, mid: V, radius: f32) -> (Vec<f32>, impl Fn(V) -> V) {
+    let unit = |a: V| { let l = a.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6); a.map(|x| x / l) };
+    let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let d = unit(dir);
+    let r = unit(cross(d, if d[1].abs() > 0.99 { [1., 0., 0.] } else { [0., 1., 0.] }));
+    let up = cross(r, d);
+    let scale = SHADOW as f32 / (radius.max(0.1) * 2.2);
+    let to = move |p: V| {
+        let q: V = std::array::from_fn(|k| p[k] - mid[k]);
+        let dot = |a: V| q[0] * a[0] + q[1] * a[1] + q[2] * a[2];
+        [dot(r) * scale + SHADOW as f32 / 2.0, dot(up) * scale + SHADOW as f32 / 2.0, dot(d)]
+    };
+    let mut map = vec![f32::MIN; SHADOW * SHADOW];
+    for (_, points) in items.iter().flat_map(|i| &i.placed) {
+        let q: Vec<V> = points.iter().map(|&p| to(p)).collect();
+        for i in 1..q.len().saturating_sub(1) {
+            let [a, b, c] = [q[0], q[i], q[i + 1]];
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if area.abs() < 1e-6 { continue; }
+            let range = |k: usize| (a[k].min(b[k]).min(c[k]).max(0.0) as usize)..=(a[k].max(b[k]).max(c[k]).max(0.0) as usize).min(SHADOW - 1);
+            for y in range(1) {
+                for x in range(0) {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let u = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / area;
+                    let v = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / area;
+                    if u < 0.0 || v < 0.0 || u + v > 1.0 { continue; }
+                    let z = u * a[2] + v * b[2] + (1.0 - u - v) * c[2];
+                    map[y * SHADOW + x] = map[y * SHADOW + x].max(z);
+                }
+            }
+        }
+    }
+    (map, to)
 }
 
 fn world(p: V, v: &[f32; 9]) -> V {
@@ -269,18 +365,16 @@ pub fn obj(data: &str) -> String {
     let mut s = String::from("# RuBlend\n");
     let mut base = 1;
     for it in items(data, 0) {
-        let m = faces_of(&it);
-        if m.is_empty() {
+        if it.placed.is_empty() {
             continue;
         }
         s.push_str(&format!("o {}\n", it.name.replace(' ', "_")));
-        for face in m {
-            for &p in &face {
-                let w = world(p, &it.v);
+        for (_, face) in &it.placed {
+            for &w in face {
                 s.push_str(&format!("v {:.5} {:.5} {:.5}\n", w[0], w[1], w[2]));
             }
             s.push('f');
-            for _ in &face {
+            for _ in face {
                 s.push_str(&format!(" {base}"));
                 base += 1;
             }
@@ -333,10 +427,9 @@ pub fn glb(data: &str) -> Vec<u8> {
     let lines: Vec<Vec<&str>> = data.lines().skip(1).map(|l| l.split(';').collect()).collect();
     for it in items(data, 0) {
         let (mut pos, mut normals, mut uv) = (Vec::<V>::new(), Vec::<V>::new(), Vec::<[f32; 2]>::new());
-        for face in faces_of(&it) {
-            let points: Vec<V> = face.iter().map(|&p| world(p, &it.v)).collect();
-            let n = normal(&points);
-            let t = uvs(&face, it.tile);
+        for (face, points) in &it.placed {
+            let n = normal(points);
+            let t = uvs(face, it.tile);
             for i in 1..face.len() - 1 {
                 for k in [0, i, i + 1] {
                     pos.push(points[k]);
@@ -434,9 +527,9 @@ impl Camera {
     }
 }
 
-fn shade(rgb: [u8; 3], color: u32, light: f32) -> u32 {
+fn shade(rgb: [u8; 3], color: u32, light: [f32; 3]) -> u32 {
     let c = [16, 8, 0].map(|s| ((color >> s) & 255) as f32);
-    let v: Vec<u32> = (0..3).map(|i| (rgb[i] as f32 * c[i] / 255.0 * light).min(255.0) as u32).collect();
+    let v: Vec<u32> = (0..3).map(|i| (rgb[i] as f32 * c[i] / 255.0 * light[i]).min(255.0) as u32).collect();
     (v[0] << 16) | (v[1] << 8) | v[2]
 }
 
@@ -470,10 +563,9 @@ pub fn blender(data: &str) -> String {
         let mut verts = String::new();
         let mut faces = String::new();
         let mut n = 0;
-        for face in faces_of(&it) {
+        for (_, face) in &it.placed {
             faces.push('(');
-            for p in face {
-                let w = world(p, &it.v);
+            for &w in face {
                 verts.push_str(&format!("({:.5},{:.5},{:.5}),", w[0], -w[2], w[1]));
                 faces.push_str(&format!("{n},"));
                 n += 1;
@@ -505,7 +597,7 @@ fn draw(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, h
 #[allow(clippy::too_many_arguments)]
 fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, height: usize, target: Option<V>) -> Vec<u8> {
     let items = items(data, frame);
-    let points: Vec<V> = items.iter().flat_map(|it| faces_of(it).into_iter().flatten().map(|p| world(p, &it.v))).collect();
+    let points: Vec<V> = items.iter().flat_map(|it| it.placed.iter().flat_map(|f| f.1.iter().copied())).collect();
     let (mut lo, mut hi) = match points.first() {
         Some(&p) => (p, p),
         None => ([-2., 0., -2.], [2., 2., 2.]),
@@ -526,6 +618,8 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
         h: height * 2,
     };
     let (w, h) = (cam.w, cam.h);
+    let fx = FX.with(|f| f.get());
+    let shadow = fx.shadows.then(|| shadow_map(&items, sun(&items).unwrap_or([0.4, 0.8, 0.5]), [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0), radius));
     let mut pix = vec![BG; w * h];
     let mut depth = vec![0.0f32; w * h];
     for g in -10..=10 {
@@ -553,10 +647,14 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
         [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
     });
     let mut textures: HashMap<String, Option<Vec<[u8; 3]>>> = HashMap::new();
+    // point light: posisi di ruang kamera, warna x terang (scale x)
+    let lamps: Vec<(V, V)> = items.iter().filter(|i| i.kind == 10).map(|l| {
+        let c = std::array::from_fn(|k| ((l.color >> (16 - 8 * k)) & 255) as f32 / 255.0 * l.v[6].max(0.0) * 2.0);
+        (cam.view([l.v[0], l.v[1], l.v[2]]), c)
+    }).collect();
     for it in &items {
         let tex = textures.entry(it.tex.clone()).or_insert_with(|| crate::material::rgb(&it.tex));
-        for face in faces_of(it) {
-            let points: Vec<V> = face.iter().map(|&p| world(p, &it.v)).collect();
+        for (face, points) in &it.placed {
             let Some(scr) = points.iter().map(|&p| cam.project(p)).collect::<Option<Vec<V>>>() else { continue };
             let view: Vec<V> = points.iter().map(|&p| cam.view(p)).collect();
             let mut n = normal(&view);
@@ -564,10 +662,30 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                 n = n.map(|x| -x);
             }
             let light = 0.35 + 0.65 * (key[0] * n[0] + key[1] * n[1] + key[2] * n[2]).max(0.0);
-            let uv = uvs(&face, it.tile);
+            let mid: V = std::array::from_fn(|k| view.iter().map(|p| p[k]).sum::<f32>() / view.len() as f32);
+            let mut light: V = [light; 3];
+            for (pos, color) in &lamps {
+                let d: V = std::array::from_fn(|k| pos[k] - mid[k]);
+                let d2: f32 = d.iter().map(|x| x * x).sum();
+                let facing = (d.iter().zip(n).map(|(a, b)| a * b).sum::<f32>() / d2.sqrt().max(1e-4)).max(0.0);
+                for k in 0..3 {
+                    light[k] += color[k] * facing / (1.0 + 0.15 * d2);
+                }
+            }
+            let uv = uvs(face, it.tile);
+            // GGX (distribusi sorot) per face; kamera menghadap +z di ruang pandang
+            let spec = if fx.ggx {
+                let half: V = [key[0], key[1], key[2] + 1.0];
+                let len = half.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-4);
+                let nh = (half.iter().zip(n).map(|(a, b)| a * b).sum::<f32>() / len).max(0.0);
+                let a2 = it.rough.clamp(0.08, 1.0).powi(4);
+                let d = a2 / (nh * nh * (a2 - 1.0) + 1.0).powi(2);
+                (d * (0.04 + 0.96 * it.metal) * 0.25).min(1.5) * 255.0
+            } else { 0.0 };
             for i in 1..face.len() - 1 {
                 let k = [0, i, i + 1];
                 let [a, b, c] = k.map(|j| scr[j]);
+                let zc = c[2];
                 let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
                 if area.abs() < 1e-6 {
                     continue;
@@ -601,9 +719,64 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                             }
                             None => [255; 3],
                         };
-                        pix[at] = shade(texel, it.color, light);
+                        let mut texel = texel;
+                        let mut tint = it.color;
+                        if fx.uv_checker {
+                            let c2 = |d: usize| ((u * uv[k[0]][d] * a[2] + v * uv[k[1]][d] * b[2] + t * uv[k[2]][d] * c[2]) / z / 32.0).floor() as i64;
+                            texel = if (c2(0) + c2(1)).rem_euclid(2) == 0 { [230; 3] } else { [70; 3] };
+                            tint = 0xffffffff;
+                        }
+                        let mut lit = light;
+                        let mut visible = 1.0;
+                        if let Some((map, to)) = &shadow {
+                            let world: V = std::array::from_fn(|c| (u * points[k[0]][c] * a[2] + v * points[k[1]][c] * b[2] + t * points[k[2]][c] * zc) / z);
+                            let q = to(world);
+                            // PCF 3x3
+                            let mut open = 0;
+                            for dy in -1..=1i64 {
+                                for dx in -1..=1i64 {
+                                    let sx = (q[0] as i64 + dx).clamp(0, SHADOW as i64 - 1) as usize;
+                                    let sy = (q[1] as i64 + dy).clamp(0, SHADOW as i64 - 1) as usize;
+                                    if q[2] + radius * 0.03 >= map[sy * SHADOW + sx] { open += 1; }
+                                }
+                            }
+                            visible = open as f32 / 9.0;
+                            lit = lit.map(|l| l * (0.45 + 0.55 * visible));
+                        }
+                        let mut color = shade(texel, tint, lit);
+                        if spec > 0.0 {
+                            let add = (spec * visible) as u32;
+                            color = [16, 8, 0].iter().fold(color & 0xff00_0000, |o, s| o | ((((color >> s) & 255) + add).min(255) << s));
+                        }
+                        // wireframe: tepi polygon saja, bukan diagonal segitiga
+                        if fx.wireframe {
+                            let edge = |w: f32, p: V, q: V| w * area.abs() / ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt().max(1e-4) < 1.5;
+                            let (bc, ca, ab) = (edge(u, b, c), edge(v, c, a), edge(t, a, b));
+                            if bc || (ca && i + 2 == face.len()) || (ab && i == 1) { color = 0xff10_1010; }
+                        }
+                        pix[at] = color;
                     }
                 }
+            }
+        }
+    }
+    // depth of field: blur makin besar makin jauh dari titik fokus kamera
+    if fx.dof > 0.0 {
+        let sharp = pix.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let z = depth[y * w + x];
+                let r = if z > 0.0 { ((1.0 / z - cam.dist).abs() * fx.dof * 2.0).min(8.0) as usize } else { 0 };
+                if r == 0 { continue; }
+                let mut sum = [0u32; 3];
+                let mut count = 0;
+                for sy in (y.saturating_sub(r)..=(y + r).min(h - 1)).step_by(2) {
+                    for sx in (x.saturating_sub(r)..=(x + r).min(w - 1)).step_by(2) {
+                        for c in 0..3 { sum[c] += (sharp[sy * w + sx] >> (16 - 8 * c)) & 255; }
+                        count += 1;
+                    }
+                }
+                pix[y * w + x] = 0xff00_0000 | (sum[0] / count) << 16 | (sum[1] / count) << 8 | sum[2] / count;
             }
         }
     }

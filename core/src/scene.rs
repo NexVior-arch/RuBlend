@@ -1,4 +1,5 @@
-const TYPES: [&str; 9] = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Sun", "Camera", "Mesh"];
+const TYPES: [&str; 12] = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Sun", "Camera", "Mesh", "Bone", "Lamp", "Particle"];
+const MAX_BONES: usize = 2000;
 const MESH_FACES: usize = 5000;
 const UNDO_LIMIT: usize = 50;
 
@@ -51,6 +52,10 @@ impl Object {
     pub fn name(&self) -> &str {
         &self.fields[1]
     }
+    pub fn keys(&self) -> Vec<crate::rig::Key> {
+        crate::rig::parse_keys(&self.fields[6])
+    }
+
     pub fn mesh_data(&self) -> Option<&str> {
         self.fields.get(10).map(String::as_str)
     }
@@ -106,7 +111,7 @@ impl Scene {
     }
 
     pub fn add(&mut self, kind: usize) -> Result<usize, String> {
-        let base = *TYPES.get(kind).filter(|_| kind < 8).ok_or("tipe objek tidak dikenal")?;
+        let base = *TYPES.get(kind).filter(|_| kind < 8 || kind == 10 || kind == 11).ok_or("tipe objek tidak dikenal")?;
         self.remember();
         self.count = self.count.saturating_add(1);
         let line = format!(
@@ -156,6 +161,8 @@ impl Scene {
     pub fn import_obj(&mut self, name: &str, text: &str) -> Result<usize, String> {
         let mut points: Vec<[f32; 3]> = Vec::new();
         let mut faces: Vec<Vec<usize>> = Vec::new();
+        // bagian "o"/"g": (nama, sisi pertama)
+        let mut parts: Vec<(String, usize)> = Vec::new();
         for line in text.lines() {
             let mut w = line.split_whitespace();
             match w.next() {
@@ -179,6 +186,13 @@ impl Scene {
                         faces.push(face);
                     }
                 }
+                Some("o") | Some("g") => {
+                    let name = w.collect::<Vec<_>>().join(" ");
+                    match parts.last_mut() {
+                        Some(last) if last.1 == faces.len() => last.0 = name,
+                        _ => parts.push((name, faces.len())),
+                    }
+                }
                 _ => {}
             }
             if faces.len() > MESH_FACES || points.len() > MESH_FACES * 4 {
@@ -188,7 +202,37 @@ impl Scene {
         if faces.is_empty() {
             return Err("tidak ada sisi di file OBJ".into());
         }
-        self.insert_mesh(name, &points, &faces)
+        parts.retain(|p| p.1 < faces.len());
+        if parts.len() < 2 || parts.len() > 200 {
+            return self.insert_mesh(name, &points, &faces);
+        }
+        if parts[0].1 > 0 {
+            parts.insert(0, ("bagian".into(), 0));
+        }
+        self.insert_parts(name, &points, &faces, &parts)
+    }
+
+    /// Satu objek per bagian, posisi relatifnya tetap, semua dalam satu grup.
+    fn insert_parts(&mut self, name: &str, points: &[[f32; 3]], faces: &[Vec<usize>], parts: &[(String, usize)]) -> Result<usize, String> {
+        let first = self.insert_mesh(name, points, faces)?;
+        let whole = self.objects.remove(first);
+        let mesh = crate::edit::Mesh::parse(whole.mesh_data().unwrap_or("")).ok_or("gagal membaca mesh")?;
+        let group = whole.fields[1].clone();
+        for (n, (part, from)) in parts.iter().enumerate() {
+            let to = parts.get(n + 1).map_or(mesh.faces.len(), |p| p.1);
+            let list = mesh.faces[*from..to].iter().map(|f| f.iter().map(|&i| mesh.points[i]).collect()).collect();
+            let piece = crate::edit::Mesh::weld(list);
+            if piece.faces.is_empty() {
+                continue;
+            }
+            let clean: String = part.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(24).collect();
+            let mut o = whole.clone();
+            o.fields[1] = format!("{}.{n}", if clean.trim().is_empty() { "bagian" } else { clean.trim() });
+            o.fields[8] = group.clone();
+            o.fields[10] = piece.write();
+            self.objects.push(o);
+        }
+        Ok(first)
     }
 
     pub fn import_glb(&mut self, name: &str, base64: &str) -> Result<usize, String> {
@@ -248,8 +292,12 @@ impl Scene {
                 while f.len() < 10 {
                     f.push(String::new());
                 }
-                f.truncate(10);
-                f.push(data);
+                // kolom 11 (ikatan tulang) dipertahankan
+                if f.len() > 10 {
+                    f[10] = data;
+                } else {
+                    f.push(data);
+                }
                 f[0] = "8".into();
                 Ok(())
             }
@@ -281,6 +329,126 @@ impl Scene {
 
     pub fn join_points(&mut self, i: usize, ids: &[usize], fill: bool) -> Result<(), String> {
         self.with_mesh(i, |m| if fill { m.fill(ids) } else { m.merge(ids) })
+    }
+
+    pub fn bones(&self) -> Vec<crate::rig::Bone> {
+        self.objects.iter().filter(|o| o.fields[0] == "9").filter_map(|o| crate::rig::Bone::parse(&o.fields[1], o.fields.get(10)?, o.transform())).collect()
+    }
+
+    pub fn bone_index(&self, name: &str) -> Option<usize> {
+        self.objects.iter().position(|o| o.fields[0] == "9" && o.fields[1] == name)
+    }
+
+    /// Tambah banyak tulang sekaligus: (nama, induk, pangkal, ujung). Satu kali undo.
+    pub fn add_bones(&mut self, list: &[(String, String, [f32; 3], [f32; 3])]) -> Result<usize, String> {
+        let clean = |s: &str| s.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).take(40).collect::<String>().trim().to_string();
+        let mut names: Vec<String> = self.bones().into_iter().map(|b| b.name).collect();
+        if list.is_empty() || names.len() + list.len() > MAX_BONES {
+            return Err(format!("1 sampai {MAX_BONES} tulang"));
+        }
+        let mut made = Vec::new();
+        for (name, parent, head, tail) in list {
+            let (name, parent) = (clean(name), clean(parent));
+            if name.is_empty() || names.contains(&name) {
+                return Err(format!("nama tulang kosong atau dobel: {name}"));
+            }
+            if !parent.is_empty() && !names.contains(&parent) && !list.iter().any(|b| clean(&b.0) == parent) {
+                return Err(format!("induk tidak ada: {parent}"));
+            }
+            if head.iter().chain(tail).any(|x| !x.is_finite()) {
+                return Err("angka tidak valid".into());
+            }
+            let text = |p: &[f32; 3]| format!("{} {} {}", p[0], p[1], p[2]);
+            let line = format!("9;{name};-1;0.5;0.0;{};;0;;,1.0,0.0,1,2.5,0;{parent}|{}|{}", join(&[0., 0., 0., 0., 0., 0., 1., 1., 1.]), text(head), text(tail));
+            made.push(Object::parse(&line).ok_or("gagal membuat tulang")?);
+            names.push(name);
+        }
+        self.remember();
+        let first = self.objects.len();
+        self.objects.extend(made);
+        Ok(first)
+    }
+
+    /// Ikatan objek: "" lepas, "b:nama" kaku, "s:a,b" kulit (kosong = semua tulang).
+    pub fn bind(&mut self, ids: &[(usize, String)]) -> Result<(), String> {
+        let bones = self.bones();
+        for (i, spec) in ids {
+            self.check(*i)?;
+            if matches!(self.objects[*i].fields[0].as_str(), "6" | "7" | "9") {
+                return Err("lampu, kamera, dan tulang tidak bisa diikat".into());
+            }
+            let known = |n: &str| bones.iter().any(|b| b.name == n);
+            let ok = spec.is_empty() || spec.strip_prefix("b:").is_some_and(known) || spec.strip_prefix("s:").is_some_and(|l| !bones.is_empty() && l.split(',').all(|n| n.is_empty() || known(n)));
+            if !ok {
+                return Err(format!("tulang tidak ada: {spec}"));
+            }
+        }
+        self.remember();
+        for (i, spec) in ids {
+            let f = &mut self.objects[*i].fields;
+            while f.len() < 12 {
+                f.push(String::new());
+            }
+            f[11] = spec.clone();
+        }
+        Ok(())
+    }
+
+    /// Ikat kaku tiap objek bentuk ke tulang yang paling dekat dengan pusatnya.
+    pub fn auto_bind(&mut self) -> Result<usize, String> {
+        let bones = self.bones();
+        let mut list = Vec::new();
+        for (i, o) in self.objects.iter().enumerate() {
+            if matches!(o.fields[0].as_str(), "6" | "7" | "9") {
+                continue;
+            }
+            let v = o.transform();
+            let mut center = [v[0], v[1], v[2]];
+            if let Some(m) = o.mesh_data().filter(|_| o.fields[0] == "8").and_then(crate::edit::Mesh::parse) {
+                for k in 0..3 {
+                    center[k] += m.points.iter().map(|p| p[k] * v[6 + k]).sum::<f32>() / m.points.len().max(1) as f32;
+                }
+            }
+            if let Some(b) = bones.iter().min_by(|a, b| crate::rig::distance(center, a).total_cmp(&crate::rig::distance(center, b))) {
+                list.push((i, format!("b:{}", b.name)));
+            }
+        }
+        if list.is_empty() {
+            return Err("butuh tulang dan objek".into());
+        }
+        self.bind(&list)?;
+        Ok(list.len())
+    }
+
+    /// Keyframe banyak tulang di satu frame: (nama, geser, rotasi). Satu kali undo.
+    pub fn pose_bones(&mut self, poses: &[(u32, String, Option<[f32; 3]>, Option<[f32; 3]>)]) -> Result<(), String> {
+        if poses.is_empty() {
+            return Err("tidak ada pose".into());
+        }
+        let mark = self.checkpoint();
+        for (frame, name, location, rotation) in poses {
+            let Some(i) = self.bone_index(name) else {
+                self.rollback(mark);
+                return Err(format!("tulang tidak ada: {name}"));
+            };
+            // mulai dari pose yang sudah dianimasikan di frame itu
+            let keys = self.objects[i].keys();
+            let mut v = crate::rig::sample(&keys, *frame as f32).unwrap_or_else(|| self.objects[i].transform());
+            if let Some(l) = location {
+                v[0..3].copy_from_slice(l);
+            }
+            if let Some(r) = rotation {
+                v[3..6].copy_from_slice(r);
+            }
+            let text: Vec<String> = v.iter().map(f32::to_string).collect();
+            let done = [format!("set {i} {}", text.join(" ")), format!("key {i} {frame}")].iter().all(|c| self.command(c).starts_with("ok"));
+            if !done {
+                self.rollback(mark);
+                return Err("pose tidak valid".into());
+            }
+        }
+        self.commit(mark);
+        Ok(())
     }
 
     fn group_of(&self, i: usize) -> Result<String, String> {
@@ -579,21 +747,50 @@ impl Scene {
         Ok(())
     }
 
+    pub fn shapes(&self, i: usize) -> Result<Vec<crate::shape::Shape>, String> {
+        self.check(i)?;
+        Ok(crate::shape::parse(self.objects[i].fields.get(12).map_or("", String::as_str)))
+    }
+
+    pub fn set_shapes(&mut self, i: usize, shapes: &[crate::shape::Shape]) {
+        self.remember();
+        let fields = &mut self.objects[i].fields;
+        if fields.len() < 13 {
+            fields.resize(13, String::new());
+        }
+        fields[12] = crate::shape::write(shapes);
+    }
+
+    /// Ganti kurva satu keyframe. Dipanggil setelah "key", jadi ikut satu undo.
+    pub fn set_curve(&mut self, i: usize, frame: u32, curve: usize) {
+        let from: Vec<String> = self.objects[i].fields[6].split('|').filter(|k| !k.is_empty()).map(|k| {
+            match k.split_once(':') {
+                Some((head, v)) if head.split('@').next() == Some(&frame.to_string()) => if curve == 0 { format!("{frame}:{v}|") } else { format!("{frame}@{curve}:{v}|") },
+                _ => format!("{k}|"),
+            }
+        }).collect();
+        self.objects[i].fields[6] = from.concat();
+    }
+
     /// Kolom 7 (.m3d): "frame:9 angka,|..." urut menurut frame.
     fn edit_key(&mut self, i: usize, frame: u32, add: bool) -> Result<(), String> {
         self.check(i)?;
-        let mut keys: std::collections::BTreeMap<u32, String> = self.objects[i].fields[6]
+        let mut keys: std::collections::BTreeMap<u32, (String, String)> = self.objects[i].fields[6]
             .split('|')
             .filter_map(|k| k.split_once(':'))
-            .filter_map(|(f, v)| Some((f.parse().ok()?, v.to_string())))
+            .filter_map(|(head, v)| {
+                let (f, c) = head.split_once('@').unwrap_or((head, "0"));
+                Some((f.parse().ok()?, (c.to_string(), v.to_string())))
+            })
             .collect();
         if add {
-            keys.insert(frame, self.objects[i].fields[5].clone());
+            let curve = keys.get(&frame).map_or("0".to_string(), |k| k.0.clone());
+            keys.insert(frame, (curve, self.objects[i].fields[5].clone()));
         } else if keys.remove(&frame).is_none() {
             return Err("keyframe tidak ada".into());
         }
         self.remember();
-        self.objects[i].fields[6] = keys.iter().map(|(f, v)| format!("{f}:{v}|")).collect();
+        self.objects[i].fields[6] = keys.iter().map(|(f, (c, v))| if c == "0" { format!("{f}:{v}|") } else { format!("{f}@{c}:{v}|") }).collect();
         Ok(())
     }
 
@@ -702,6 +899,15 @@ impl Scene {
                 let ids = args.get(2).ok_or("titik salah")?.split('+').map(|x| x.parse::<usize>().map_err(|_| "titik salah".to_string())).collect::<Result<Vec<_>, _>>()?;
                 self.join_points(index(1)?, &ids, args[0] == "fill").map(|_| String::new())
             }
+            "humanoid" => {
+                let height = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.1, 100.0);
+                let mut list = crate::rig::humanoid(height);
+                if args.get(2) == Some(&"jari") {
+                    list.extend(crate::rig::fingers(height));
+                }
+                self.add_bones(&list).map(|i| i.to_string())
+            }
+            "autobind" => self.auto_bind().map(|n| n.to_string()),
             "group" => self.set_group(index(1)?, &args.get(2..).unwrap_or(&[]).join(" ")).map(|_| String::new()),
             "gmove" => {
                 let num = |n: usize| args.get(n).and_then(|a| a.parse::<f32>().ok()).ok_or("angka salah");
@@ -907,6 +1113,37 @@ mod tests {
     }
 
     #[test]
+    fn bones_pose_and_bind() {
+        let mut s = Scene::new();
+        assert!(s.command("humanoid 3").starts_with("ok"));
+        assert_eq!(s.bones().len(), 17);
+        s.add(0).unwrap();
+        let cube = s.objects.len() - 1;
+        assert!(s.command(&format!("set {cube} 0.6 2.2 0 0 0 0 0.1 0.3 0.1")).starts_with("ok"));
+        assert_eq!(s.auto_bind().unwrap(), 1);
+        assert!(s.save().contains(";b:lengan_"));
+        let rest = crate::render::obj(&s.save());
+        s.pose_bones(&[(1, "dada".into(), None, Some([0.0, 0.0, 0.0])), (24, "dada".into(), None, Some([0.0, 0.0, 45.0]))]).unwrap();
+        assert_eq!(rest, crate::render::obj(&s.save()));
+        assert_ne!(crate::render::png(&s.save(), 1, 0.0, 0.0, 0.0, 64, 36), crate::render::png(&s.save(), 24, 0.0, 0.0, 0.0, 64, 36));
+        assert!(s.pose_bones(&[(5, "ekor".into(), None, None)]).is_err());
+        assert!(s.undo());
+        assert!(!s.save().contains("24:"));
+        let mut t = Scene::new();
+        t.load(&s.save()).unwrap();
+        assert_eq!(t.save(), s.save());
+    }
+
+    #[test]
+    fn obj_parts_stay_separate() {
+        let mut s = Scene::new();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 2 0\nv 1 2 0\nv 0 3 0\no Torso\nf 1 2 3\no Head\nf 4 5 6\n";
+        assert!(s.command(&format!("importobj rig\n{obj}")).starts_with("ok"));
+        assert_eq!(s.objects.len(), 2);
+        assert!(s.save().contains("Torso.0") && s.save().contains("Head.1"));
+    }
+
+    #[test]
     fn material() {
         let mut s = Scene::new();
         s.add(0).unwrap();
@@ -925,5 +1162,44 @@ mod tests {
         assert_eq!(s.objects[0].transform()[0], 2.0);
         assert!(s.command("delete 5").starts_with("err"));
         assert!(s.command("set 0 1 2 3 0 0 0 1 1 1").starts_with("ok"));
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    #[test]
+    fn curve_is_stored_and_used() {
+        let k = crate::rig::parse_keys("1@2:0,0,0,0,0,0,1,1,1,|11:10,0,0,0,0,0,1,1,1,|");
+        assert_eq!(k.len(), 2);
+        assert_eq!(crate::rig::sample(&k, 6.0).unwrap()[0], 0.0);
+    }
+}
+
+#[cfg(test)]
+mod lamp_tests {
+    #[test]
+    fn lamp_changes_render() {
+        let mut s = super::Scene::new();
+        s.add(0).unwrap();
+        let before = crate::render::png(&s.save(), 0, 0.0, 30.0, 0.0, 64, 36);
+        let i = s.add(10).unwrap();
+        assert!(s.save().contains("Lamp."));
+        assert!(i > 0);
+        // pindahkan lampu ke atas-depan kubus
+        let data: Vec<String> = s.save().lines().map(|l| if l.starts_with("10;") {
+            l.replace("0.0,0.0,0.0,0.0,0.0,0.0,1.0,1.0,1.0", "0.0,2.0,2.0,0.0,0.0,0.0,3.0,1.0,1.0")
+        } else { l.to_string() }).collect();
+        assert_ne!(before, crate::render::png(&data.join("\n"), 0, 0.0, 30.0, 0.0, 64, 36));
+    }
+}
+
+#[cfg(test)]
+mod particle_tests {
+    #[test]
+    fn particles_move() {
+        let mut s = super::Scene::new();
+        s.add(11).unwrap();
+        let png = |f| crate::render::png(&s.save(), f, 0.0, 20.0, 6.0, 128, 72);
+        assert_ne!(png(1), png(12));
     }
 }

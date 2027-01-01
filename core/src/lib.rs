@@ -12,5 +12,7 @@ pub mod material;
 pub mod mcp;
 mod photos;
 pub mod render;
+pub mod shape;
+pub mod rig;
 pub mod studio;
 pub mod scene;

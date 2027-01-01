@@ -57,7 +57,7 @@ export default {
 
     if (jenis === "app" && aksi === "reply" && req.method === "POST") {
       const balas = await req.text();
-      if (balas.length > 200000) return new Response("", { status: 413 });
+      if (balas.length > 1900000) return new Response("", { status: 413 });
       await db.prepare("UPDATE antre SET res = ? WHERE id = ? AND tk = ?").bind(balas, id || "", tk).run();
       return new Response(null, { status: 204 });
     }

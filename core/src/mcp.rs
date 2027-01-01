@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const TYPES: [&str; 8] = ["cube", "sphere", "cylinder", "cone", "torus", "plane", "sun", "camera"];
+const TYPES: [&str; 10] = ["cube", "sphere", "cylinder", "cone", "torus", "plane", "sun", "camera", "lamp", "particles"];
 const BATCH_LIMIT: usize = 200;
 
 static SERVER: Mutex<Option<(u16, Arc<AtomicBool>)>> = Mutex::new(None);
@@ -122,7 +122,10 @@ fn handle(text: &str) -> Option<String> {
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "rublend", "version": "0.40"}
+            "serverInfo": {"name": "rublend", "title": "RuBlend", "version": "0.41", "icons": [{
+                "src": format!("data:image/png;base64,{}", crate::material::base64(include_bytes!("../../res/drawable/icon.png"))),
+                "mimeType": "image/png"
+            }]}
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
@@ -157,6 +160,7 @@ fn tool(name: &str, description: &str, params: &str) -> Value {
         let (key, kind) = (x.next().unwrap_or(""), x.next().unwrap_or(""));
         let schema = match kind {
             "vec" => json!({"type":"array","items":{"type":"number"}}),
+            "list" => json!({"type":"array","items":{"type":"object"}}),
             "calls" => json!({"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name"]}}),
             k => json!({"type":k}),
         };
@@ -172,7 +176,7 @@ fn tools() -> Vec<Value> {
     vec![
         tool("batch", "Jalankan banyak aksi sekaligus (maks 200), berurutan. Pakai ini kalau aksi lebih dari satu. Satu undo membatalkan semuanya; kalau satu gagal, semua dibatalkan. screenshot dan undo tidak bisa di dalam batch.", "calls:calls:!"),
         tool("list_scene", "Daftar objek: indeks, nama, transform, warna, keyframe. Panggil dulu sebelum mengubah.", ""),
-        tool("add_object", "Tambah bentuk dasar: cube, sphere, cylinder, cone, torus, plane, sun (lampu; rotasi = arah), camera.", "type:string:!"),
+        tool("add_object", "Tambah bentuk dasar: cube, sphere, cylinder, cone, torus, plane, sun (lampu; rotasi = arah), camera, lamp (point light; posisi = location, terang = scale x, warna = set_material; tampak di screenshot/render), particles (air mancur partikel; scale x = sebaran, y = tinggi, z = ukuran; bergerak menurut frame).", "type:string:!"),
         tool("list_library", "Daftar model 3D siap pakai per kategori (format Kategori:nama,nama;...).", ""),
         tool("add_asset", "Tambah aset dari library di posisi x,y,z (y ke atas).", "name:string:! location:vec"),
         tool("set_transform", "Ubah posisi, rotasi (derajat), skala. Yang tidak diisi tetap.", "index:integer:! location:vec rotation:vec scale:vec"),
@@ -183,11 +187,11 @@ fn tools() -> Vec<Value> {
         tool("set_tiling", "Atur ulangan tekstur 0.25..6.", "index:integer:! tiling:number:!"),
         tool("save_material", "Simpan material objek ke daftar.", "index:integer:! name:string:!"),
         tool("delete_material", "Hapus material simpanan.", "name:string:!"),
-        tool("set_keyframe", "Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu.", "index:integer:! frame:integer:! location:vec rotation:vec scale:vec"),
+        tool("set_keyframe", "Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu. curve = gerak menuju keyframe berikutnya: smooth, linear, step, ease_in, ease_out.", "index:integer:! frame:integer:! location:vec rotation:vec scale:vec curve:string"),
         tool("delete_keyframe", "Hapus keyframe.", "index:integer:! frame:integer:!"),
         tool("duplicate_object", "Duplikat objek.", "index:integer:!"),
         tool("delete_object", "Hapus objek. Indeks setelahnya bergeser.", "index:integer:!"),
-        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number"),
+        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number wireframe:boolean uv_checker:boolean ggx:boolean shadows:boolean dof:number"),
         tool("set_group", "Masukkan objek ke grup bernama name. name kosong = keluar grup.", "index:integer:! name:string:!"),
         tool("move_group", "Geser (by) dan perbesar (factor) seluruh grup milik objek index, termasuk keyframe.", "index:integer:! by:vec factor:number"),
         tool("set_modifier", "Array (1..10 salinan sepanjang X, jarak gap) dan mirror X.", "index:integer:! array:integer gap:number mirror:boolean"),
@@ -195,6 +199,17 @@ fn tools() -> Vec<Value> {
         tool("edit_face", "Edit mode: op = extrude (value jarak), inset (0..0.95), move (jarak), scale (faktor), subdivide, delete.", "index:integer:! face:integer:! op:string:! value:number"),
         tool("move_vertex", "Edit mode: geser satu titik mesh (indeks dari list_faces) sejauh by.", "index:integer:! vertex:integer:! by:vec:!"),
         tool("loop_cut", "Edit mode: potongan melingkar mulai dari garis antara titik a dan b.", "index:integer:! a:integer:! b:integer:!"),
+        tool("add_bones", "Buat banyak tulang sekaligus (sampai 2000). Tiap item: {name, head:[x,y,z], tail:[x,y,z], parent (nama, kosong = akar)}. y ke atas.", "bones:list:!"),
+        tool("add_humanoid", "Buat kerangka manusia 17 tulang (pinggul, perut, dada, leher, kepala, lengan_atas/lengan_bawah/tangan/paha/betis/kaki _kiri/_kanan). fingers=true menambah 30 tulang jari: jari_{jempol,telunjuk,tengah,manis,kelingking}{1,2,3}_{kiri,kanan}.", "height:number fingers:boolean"),
+        tool("add_blendshape", "Buat blendshape (ekspresi): vertex dalam radius dari center digeser sebesar offset, koordinat lokal objek. Nama sama bisa dipanggil berkali-kali (mis. dua sudut bibir). Objek butuh vertex cukup rapat; cek list_faces.", "index:integer:! name:string:! center:vec:! radius:number:! offset:vec:!"),
+        tool("set_blendshape", "Keyframe bobot blendshape (0 = netral, 1 = penuh) di frame tertentu.", "index:integer:! name:string:! frame:integer:! weight:number:!"),
+        tool("two_bone_ik", "IK dua tulang: putar upper dan lower supaya ujung lower sampai ke target (koordinat dunia), lalu simpan keyframe.", "upper:string:! lower:string:! target:vec:! frame:integer:!"),
+        tool("three_point_lighting", "Tambah 3 point light (key, fill, back) mengelilingi titik asal. size = radius; lihat hasil dengan screenshot.", "size:number"),
+        tool("list_bones", "Daftar tulang: nama, induk, pangkal, ujung.", ""),
+        tool("auto_bind", "Ikat kaku tiap objek bentuk ke tulang terdekat (cocok untuk karakter berbagian seperti Roblox).", ""),
+        tool("bind", "Ikat objek ke tulang. mode rigid (satu tulang di bone) atau skin (kulit halus, otomatis; bone boleh daftar dipisah koma atau kosong = semua). mode none = lepas.", "index:integer:! mode:string:! bone:string"),
+        tool("pose_bones", "Animasi: pasang keyframe banyak tulang sekaligus. Tiap item: {bone, frame, rotation:[x,y,z] derajat, location:[x,y,z] geser}. 24 fps; gerak antar keyframe otomatis halus (ease). Cek dengan screenshot frame.", "poses:list:!"),
+        tool("import_obj", "Impor teks file OBJ. Bagian o/g jadi objek terpisah dalam satu grup. Ukuran terbesar dijadikan 3, berdiri di lantai. Maks 5000 sisi.", "name:string:! text:string:!"),
         tool("fx_help", "Studio Efek: cara menulis tahap gambar. Baca dulu sebelum fx_draw.", ""),
         tool("fx_draw", "Studio Efek: tambah tahap gambar 2D (satu baris per tahap, lihat fx_help). Gambar bertahap lalu cek dengan fx_view.", "ops:string:!"),
         tool("fx_view", "Studio Efek: lihat gambar. step = hanya sampai tahap ke-n.", "step:integer"),
@@ -286,7 +301,10 @@ fn call_content(s: &mut Scene, name: &str, a: &Args) -> Result<Value, String> {
     match name {
         "screenshot" => {
             let frame = a.get("frame").and_then(Value::as_f64).unwrap_or(0.0) as i64;
+            let on = |k: &str| a.get(k).and_then(Value::as_bool) == Some(true);
+            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: on("wireframe"), uv_checker: on("uv_checker"), ggx: on("ggx"), shadows: on("shadows"), dof: real(a, "dof", 0.0).clamp(0.0, 5.0) }));
             let png = crate::render::png(&s.save(), frame, real(a, "yaw", 40.0), real(a, "pitch", 28.0), real(a, "distance", 0.0), 640, 360);
+            crate::render::FX.with(|f| f.set(Default::default()));
             Ok(json!({"type":"image","data":crate::material::base64(&png),"mimeType":"image/png"}))
         }
         "batch" => batch(s, a).map(|t| json!({"type":"text","text":t})),
@@ -335,10 +353,127 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
             }
             return Ok(b);
         }
+        "add_humanoid" => {
+            let height = real(a, "height", 3.0).clamp(0.1, 100.0);
+            let mut list = crate::rig::humanoid(height);
+            if a.get("fingers").and_then(Value::as_bool) == Some(true) {
+                list.extend(crate::rig::fingers(height));
+            }
+            s.add_bones(&list)?;
+            return Ok("Kerangka dibuat. Cek list_bones.".into());
+        }
+        "add_blendshape" | "set_blendshape" => {
+            let i = num(a, "index")? as usize;
+            let label: String = a.get("name").and_then(Value::as_str).unwrap_or("").chars().filter(|c| c.is_alphanumeric() || *c == '_').take(40).collect();
+            if label.is_empty() { return Err("name wajib".into()); }
+            let mut shapes = s.shapes(i)?;
+            if name == "add_blendshape" {
+                let vec = |k: &str| -> Result<Vec<f32>, String> {
+                    let v: Vec<f32> = a.get(k).and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect()).unwrap_or_default();
+                    if v.len() == 3 { Ok(v) } else { Err(format!("{k} wajib [x,y,z]")) }
+                };
+                let (c, d) = (vec("center")?, vec("offset")?);
+                let keys = shapes.iter().find(|x| x.name == label).map_or(Vec::new(), |x| x.keys.clone());
+                shapes.push(crate::shape::Shape { name: label, area: [c[0], c[1], c[2], real(a, "radius", 0.5), d[0], d[1], d[2]], keys });
+            } else {
+                let (frame, weight) = (num(a, "frame")? as u32, real(a, "weight", 1.0));
+                let mut found = false;
+                for x in shapes.iter_mut().filter(|x| x.name == label) {
+                    x.keys.retain(|k| k.0 != frame);
+                    x.keys.push((frame, weight));
+                    x.keys.sort_by_key(|k| k.0);
+                    found = true;
+                }
+                if !found { return Err(format!("blendshape {label} tidak ada")); }
+            }
+            s.set_shapes(i, &shapes);
+            return Ok("Blendshape disimpan".into());
+        }
+        "two_bone_ik" => {
+            let frame = num(a, "frame")? as u32;
+            let name = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let goal: Vec<f32> = a.get("target").and_then(Value::as_array).ok_or("target wajib [x,y,z]")?.iter().filter_map(|v| v.as_f64().map(|x| x as f32)).collect();
+            if goal.len() != 3 { return Err("target wajib [x,y,z]".into()); }
+            let mut bones = s.bones();
+            let find = |n: &str| bones.iter().position(|b| b.name == n).ok_or(format!("tulang {n} tidak ada"));
+            let (up, low) = (find(&name("upper"))?, find(&name("lower"))?);
+            if bones[low].parent != bones[up].name { return Err("lower harus anak dari upper".into()); }
+            let error = |b: &[crate::rig::Bone]| {
+                let tip = crate::rig::deform(&format!("b:{}", b[low].name), b, &crate::rig::matrices(b), b[low].tail);
+                (0..3).map(|k| (tip[k] - goal[k]).powi(2)).sum::<f32>().sqrt()
+            };
+            // pencarian numerik 6 sudut, langkah makin kecil
+            let (mut best, mut step) = (error(&bones), 45.0f32);
+            while step > 0.1 {
+                let mut better = false;
+                for (bone, axis) in [up, low].into_iter().flat_map(|b| (3..6).map(move |x| (b, x))) {
+                    for delta in [step, -step] {
+                        bones[bone].pose[axis] += delta;
+                        let e = error(&bones);
+                        if e < best - 1e-5 { best = e; better = true; break; }
+                        bones[bone].pose[axis] -= delta;
+                    }
+                }
+                if !better { step *= 0.5; }
+            }
+            let poses: Vec<_> = [up, low].iter().map(|&i| (frame, bones[i].name.clone(), None, Some([bones[i].pose[3], bones[i].pose[4], bones[i].pose[5]]))).collect();
+            s.pose_bones(&poses)?;
+            return Ok(format!("IK selesai, sisa jarak {best:.3}"));
+        }
+        "three_point_lighting" => {
+            let r = real(a, "size", 4.0).clamp(0.5, 100.0);
+            // posisi (x, y, z) dan terang: key, fill, back
+            for (x, y, z, power) in [(0.8, 0.9, 0.8, 1.0), (-1.0, 0.4, 0.6, 0.4), (-0.2, 0.9, -1.0, 0.7)] {
+                let i = s.add(10)?;
+                let power = power * (1.0 + 0.15 * r * r * 2.0) * 0.4;
+                run(s, &format!("set {i} {} {} {} 0 0 0 {power} 1 1", x * r, y * r, z * r))?;
+            }
+            return Ok("3 lampu ditambahkan (key, fill, back)".into());
+        }
+        "add_bones" => {
+            let list = a.get("bones").and_then(Value::as_array).ok_or("bones wajib array")?;
+            let mut bones = Vec::new();
+            for item in list {
+                let item = item.as_object().ok_or("tiap tulang harus objek")?;
+                let (mut head, mut tail) = ([0.0; 3], [0.0; 3]);
+                if !item.contains_key("head") || !item.contains_key("tail") {
+                    return Err("head dan tail wajib".into());
+                }
+                vec3(item, "head", &mut head)?;
+                vec3(item, "tail", &mut tail)?;
+                bones.push((text(item, "name")?.to_string(), item.get("parent").and_then(Value::as_str).unwrap_or("").to_string(), head, tail));
+            }
+            s.add_bones(&bones)?;
+            return Ok(format!("{} tulang dibuat", bones.len()));
+        }
+        "list_bones" => {
+            return Ok(s.bones().iter().map(|b| format!("{} | induk {} | {:?} -> {:?}", b.name, if b.parent.is_empty() { "-" } else { &b.parent }, b.head, b.tail)).collect::<Vec<_>>().join("\n"));
+        }
+        "auto_bind" => return s.auto_bind().map(|n| format!("{n} objek diikat")),
+        "pose_bones" => {
+            let list = a.get("poses").and_then(Value::as_array).ok_or("poses wajib array")?;
+            let mut poses = Vec::new();
+            for item in list {
+                let item = item.as_object().ok_or("tiap pose harus objek")?;
+                let part = |key: &str| -> Result<Option<[f32; 3]>, String> {
+                    let mut v = [0.0; 3];
+                    vec3(item, key, &mut v)?;
+                    Ok(item.contains_key(key).then_some(v))
+                };
+                poses.push((num(item, "frame")? as u32, text(item, "bone")?.to_string(), part("location")?, part("rotation")?));
+            }
+            s.pose_bones(&poses)?;
+            return Ok(format!("{} pose disimpan", poses.len()));
+        }
+        "import_obj" => {
+            let name: String = text(a, "name")?.split_whitespace().collect::<Vec<_>>().join(" ");
+            let first = s.import_obj(&name, text(a, "text")?)?;
+            return Ok(format!("Diimpor, indeks {first} sampai {}", s.objects.len() - 1));
+        }
         "add_object" => {
             let kind = text(a, "type")?.to_lowercase();
             let t = TYPES.iter().position(|x| *x == kind).ok_or(format!("type: {}", TYPES.join(", ")))?;
-            return s.add(t).map(|i| format!("Objek dibuat, indeks {i}"));
+            return s.add(if t >= 8 { t + 2 } else { t }).map(|i| format!("Objek dibuat, indeks {i}"));
         }
         "list_library" => return Ok(crate::library::catalog()),
         "add_asset" => {
@@ -359,7 +494,7 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         }
         "undo" => return run(s, "undo").map(|r| format!("undo: {r}")),
         "set_transform" | "set_material" | "apply_material" | "create_material" | "set_tiling" | "save_material"
-        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" => {}
+        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" => {}
         _ => return Err("tool tidak dikenal".into()),
     }
     let i = num(a, "index")?;
@@ -425,10 +560,27 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
             vec3(a, "by", &mut by)?;
             s.move_group(i, by, real(a, "factor", 1.0))?;
         }
+        "bind" => {
+            let bone = a.get("bone").and_then(Value::as_str).unwrap_or("").replace(", ", ",");
+            let spec = match text(a, "mode")? {
+                "rigid" => format!("b:{bone}"),
+                "skin" => format!("s:{bone}"),
+                "none" => String::new(),
+                _ => return Err("mode: rigid, skin, atau none".into()),
+            };
+            s.bind(&[(i, spec)])?;
+        }
         "set_keyframe" => {
             let frame = num(a, "frame")?;
             transform(s, i, a)?;
+            let curve = match a.get("curve").and_then(Value::as_str) {
+                Some(c) => Some(crate::rig::CURVES.iter().position(|x| *x == c).ok_or("curve tidak dikenal")?),
+                None => None,
+            };
             run(s, &format!("key {i} {frame}"))?;
+            if let Some(c) = curve {
+                s.set_curve(i, frame as u32, c);
+            }
             return Ok(format!("Keyframe frame {frame}"));
         }
         "delete_keyframe" => {
@@ -494,5 +646,56 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         assert!(handle("rusak").unwrap().contains("-32700"));
         assert!(handle(r#"{"id":1,"method":"tools/list"}"#).unwrap().contains("batch"));
+    }
+}
+
+#[cfg(test)]
+mod extra_tool_tests {
+    #[test]
+    fn fingers_and_three_point() {
+        let mut s = crate::scene::Scene::new();
+        let mut a = super::Args::new();
+        a.insert("fingers".into(), true.into());
+        super::call(&mut s, "add_humanoid", &a).unwrap();
+        assert_eq!(s.bones().len(), 47);
+        super::call(&mut s, "three_point_lighting", &Default::default()).unwrap();
+        assert_eq!(s.save().matches("Lamp.").count(), 3);
+    }
+}
+
+#[cfg(test)]
+mod fx_tests {
+    #[test]
+    fn ik_and_effects() {
+        let mut s = crate::scene::Scene::new();
+        super::call(&mut s, "add_humanoid", &Default::default()).unwrap();
+        let args = serde_json::json!({"upper":"lengan_atas_kiri","lower":"lengan_bawah_kiri","target":[0.6,2.0,0.4],"frame":1});
+        let out = super::call(&mut s, "two_bone_ik", args.as_object().unwrap()).unwrap();
+        let left: f32 = out.rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(left < 0.25, "{out}");
+        s.add(0).unwrap();
+        let shot = || crate::render::png(&s.save(), 0, 30.0, 30.0, 8.0, 160, 90);
+        let plain = shot();
+        for fx in [(true, false, false, false, 0.0), (false, true, false, false, 0.0), (false, false, false, false, 2.0)] {
+            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: fx.0, uv_checker: fx.1, ggx: fx.2, shadows: fx.3, dof: fx.4 }));
+            assert_ne!(plain, shot());
+        }
+        crate::render::FX.with(|f| f.set(crate::render::Fx { shadows: true, ggx: true, ..Default::default() }));
+        shot();
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    #[test]
+    fn blendshape_moves_vertices() {
+        let mut s = crate::scene::Scene::new();
+        s.add(1).unwrap();
+        let mut call = |n: &str, v: serde_json::Value| super::call(&mut s, n, v.as_object().unwrap()).unwrap();
+        call("add_blendshape", serde_json::json!({"index":0,"name":"senyum","center":[0,0,1],"radius":1.5,"offset":[0,0,1]}));
+        call("set_blendshape", serde_json::json!({"index":0,"name":"senyum","frame":1,"weight":0}));
+        call("set_blendshape", serde_json::json!({"index":0,"name":"senyum","frame":12,"weight":1}));
+        let shot = |f| crate::render::png(&s.save(), f, 90.0, 0.0, 6.0, 128, 72);
+        assert_ne!(shot(1), shot(12));
     }
 }

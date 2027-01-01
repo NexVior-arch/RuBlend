@@ -4,6 +4,9 @@ use mesh3d::app::command;
 use mesh3d::glb;
 #[allow(unused_imports)]
 use mesh3d::material;
+#[allow(unused_imports)]
+use mesh3d::rig;
+use mesh3d::shape;
 
 #[cfg(not(target_os = "android"))]
 #[path = "../src/ui.rs"]

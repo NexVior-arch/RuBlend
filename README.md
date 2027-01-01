@@ -7,7 +7,7 @@ A lightweight, offline 3D scene editor and animator for Android, with a built-in
 
 **[Download the latest APK](https://github.com/NexVior-arch/RuBlend/releases/latest)** · Android 5.0+ · arm64-v8a and armeabi-v7a
 
-> RuBlend is an early-stage project (v0.40). It is not affiliated with Blender or the Blender Foundation. The in-app text is partly in Indonesian.
+> RuBlend is an early-stage project (v0.41). It is not affiliated with Blender or the Blender Foundation. The in-app text is partly in Indonesian.
 
 ## Preview
 
@@ -25,9 +25,10 @@ Rendered on a desktop build of the same Rust interface.
 - **Modeling**: primitives, edit mode (faces, edges, vertices: drag, extrude, inset, scale, subdivide, delete, loop cut, merge, fill), array and mirror, groups
 - **Library**: 260+ CC0 models and 48 photo textures ([ASSETS.md](ASSETS.md))
 - **Materials**: presets, roughness, metallic, tiling, saved materials
-- **Animation**: keyframes, auto-key, timeline and playback
+- **Animation**: keyframes with smooth ease curves, auto-key, timeline and playback
+- **Rigging**: up to 2,000 bones, humanoid preset, rigid binding and automatic smooth skinning; the AI can build and pose skeletons through MCP
 - **Viewport**: solid by default, textured on demand, wireframe, sun light, camera
-- **Files**: import OBJ, GLB and `.m3d`; export `.m3d`, GLB (with textures), OBJ, Blender script and PNG
+- **Files**: import OBJ (parts stay separate), GLB and `.m3d`; export `.m3d`, GLB (with textures), OBJ, Blender script and PNG
 - **Effect studio** and a built-in **MCP server**
 
 ## Solid and textured viewport

@@ -3,6 +3,7 @@
 use crate::command;
 use crate::glb::decode_base64;
 use crate::material::base64;
+use crate::rig::{self, Bone, Mat};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 use std::collections::HashMap;
 
@@ -89,6 +90,7 @@ fn setup(ctx: &egui::Context) {
 }
 
 struct Item {
+    bind: String,
     group: String,
     kind: usize,
     name: String,
@@ -96,7 +98,7 @@ struct Item {
     rough: f32,
     metal: f32,
     v: [f32; 9],
-    keys: Vec<(u32, [f32; 9])>,
+    keys: Vec<rig::Key>,
     hidden: bool,
     tex: String,
     tile: f32,
@@ -119,12 +121,10 @@ fn parse(line: &str) -> Option<Item> {
     let f: Vec<&str> = line.split(';').collect();
     let x: Vec<&str> = f.get(9).copied().unwrap_or("").split(',').collect();
     let num = |i: usize, other: f32| x.get(i).and_then(|s| s.parse().ok()).unwrap_or(other);
-    let mut keys: Vec<(u32, [f32; 9])> = f.get(6)?.split('|').filter_map(|k| {
-        let (n, t) = k.split_once(':')?;
-        Some((n.parse().ok()?, floats(t)?))
-    }).collect();
+    let mut keys = rig::parse_keys(f.get(6)?);
     keys.sort_by_key(|k| k.0);
     Some(Item {
+        bind: f.get(11).copied().unwrap_or("").to_string(),
         group: f.get(8).copied().unwrap_or("").to_string(),
         kind: f[0].parse().ok()?,
         name: f[1].to_string(),
@@ -144,16 +144,8 @@ fn parse(line: &str) -> Option<Item> {
 }
 
 impl Item {
-    fn pose(&self, frame: u32) -> [f32; 9] {
-        let a = self.keys.iter().rev().find(|k| k.0 <= frame).or(self.keys.first());
-        let b = self.keys.iter().find(|k| k.0 >= frame).or(self.keys.last());
-        match (a, b) {
-            (Some(a), Some(b)) => {
-                let t = if a.0 == b.0 { 0.0 } else { (frame as f32 - a.0 as f32) / (b.0 as f32 - a.0 as f32) };
-                std::array::from_fn(|i| a.1[i] + (b.1[i] - a.1[i]) * t)
-            }
-            _ => self.v,
-        }
+    fn pose(&self, frame: f32) -> [f32; 9] {
+        rig::sample(&self.keys, frame).unwrap_or(self.v)
     }
 }
 
@@ -205,6 +197,8 @@ pub struct App {
     wire: bool,
     grid: bool,
     frame: u32,
+    /// pecahan frame saat diputar, supaya gerak halus di layar
+    between: f32,
     playing: Option<f64>,
     edit: Option<(usize, [f32; 9])>,
     slider: Option<(u8, f32)>,
@@ -351,6 +345,7 @@ impl App {
             wire: false,
             grid: true,
             frame: 1,
+            between: 0.0,
             playing: None,
             edit: None,
             slider: None,
@@ -399,8 +394,18 @@ impl App {
         match self.edit {
             // bagian lain dari model yang sama ikut bergerak saat diseret
             Some((n, v)) if n == i || (!item.group.is_empty() && self.items.get(n).is_some_and(|o| o.group == item.group && o.v == item.v)) => v,
-            _ => self.items[i].pose(self.frame),
+            _ => self.items[i].pose(self.time()),
         }
+    }
+
+    fn time(&self) -> f32 {
+        self.frame as f32 + self.between
+    }
+
+    fn skeleton(&self) -> (Vec<Bone>, Vec<Mat>) {
+        let bones: Vec<Bone> = self.items.iter().enumerate().filter(|x| x.1.kind == 9).filter_map(|(n, it)| Bone::parse(&it.name, &it.mesh, self.pose(n))).collect();
+        let mats = rig::matrices(&bones);
+        (bones, mats)
     }
 
     fn texture(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::TextureId> {
@@ -459,6 +464,7 @@ impl App {
             }
         }
         let ctx = ui.ctx().clone();
+        let (bones, mats) = self.skeleton();
         // (jarak, titik layar, warna, uv, tekstur) lalu diurutkan dari jauh ke dekat
         let mut faces: Vec<(f32, [Pos2; 3], Color32, [Pos2; 3], Option<egui::TextureId>)> = Vec::new();
         let mut outline = Vec::new();
@@ -472,9 +478,12 @@ impl App {
                 (it.kind, it.mesh.clone(), it.tex.clone())
             };
             let base = self.pose(n);
-            if kind == 6 || kind == 7 {
+            if kind == 9 {
+                continue;
+            }
+            if matches!(kind, 6 | 7 | 10 | 11) {
                 if let Some((p, _)) = self.project([base[0], base[1], base[2]], rect) {
-                    let mark = if kind == 6 { I_FLARE } else { I_VIDEOCAM };
+                    let mark = if kind != 7 { I_FLARE } else { I_VIDEOCAM };
                     painter.text(p, Align2::CENTER_CENTER, mark, icon_font(22.0), if n == self.selected { BLUE } else { DIM });
                 }
                 continue;
@@ -497,6 +506,8 @@ impl App {
             });
             let it = &self.items[n];
             let (tris, edges) = &self.geo[&key];
+            // edit mode bekerja di bentuk diam
+            let bind = if self.em.is_some() { "" } else { it.bind.as_str() };
             let level = if tris.len() > 400 { 0 } else if tris.len() > 60 { u8::from(!self.solid) } else if texture.is_none() { 2 } else { 3 };
             for copy in 0..it.array.clamp(1, 10) {
                 for side in 0..(1 + it.mirror as u32) {
@@ -528,7 +539,7 @@ impl App {
                         let mut parts = Vec::new();
                         split(*tri, level, &mut parts);
                         for part in parts {
-                            let Some(screen) = part.iter().map(|&p| self.project(world(p, &v), rect)).collect::<Option<Vec<_>>>() else { continue };
+                            let Some(screen) = part.iter().map(|&p| self.project(rig::deform(bind, &bones, &mats, world(p, &v)), rect)).collect::<Option<Vec<_>>>() else { continue };
                             let uv = part.map(|p| {
                                 let x = if axis == 0 { p[2] } else { p[0] };
                                 let y = if axis == 1 { p[2] } else { -p[1] };
@@ -546,7 +557,7 @@ impl App {
                                 for k in 0..3 {
                                     let (a, b) = (tri[k], tri[(k + 1) % 3]);
                                     if edges.contains(&edge(a, b)) {
-                                        if let (Some(a), Some(b)) = (self.project(world(a, &v), rect), self.project(world(b, &v), rect)) {
+                                        if let (Some(a), Some(b)) = (self.project(rig::deform(bind, &bones, &mats, world(a, &v)), rect), self.project(rig::deform(bind, &bones, &mats, world(b, &v)), rect)) {
                                             outline.push(([a.0, b.0], n == self.selected));
                                         }
                                     }
@@ -579,6 +590,17 @@ impl App {
             painter.line_segment(line, Stroke::new(1.0_f32, if on { BLUE } else { DIM }));
         }
 
+        // tulang digambar paling atas
+        let chosen = self.items.get(self.selected).filter(|i| i.kind == 9).map(|i| i.name.as_str());
+        for (bone, m) in bones.iter().zip(&mats) {
+            if let (Some(a), Some(b)) = (self.project(m.point(bone.head), rect), self.project(m.point(bone.tail), rect)) {
+                let color = if chosen == Some(bone.name.as_str()) { Color32::from_rgb(255, 170, 40) } else { Color32::from_rgb(120, 220, 255) };
+                let side = (b.0 - a.0).rot90() * 0.09;
+                let middle = a.0 + (b.0 - a.0) * 0.2;
+                painter.add(Shape::convex_polygon(vec![a.0, middle + side, b.0, middle - side], color.gamma_multiply(0.45), Stroke::new(1.0_f32, color)));
+                painter.circle_filled(a.0, 3.5, color);
+            }
+        }
         self.edit_overlay(&painter, rect);
         if self.em.is_some() {
             if response.drag_started() {
@@ -631,7 +653,10 @@ impl App {
                         v[0] += (d.x * cy + d.y * sy) * k;
                         v[2] += (-d.x * sy + d.y * cy) * k;
                     }
-                    Tool::Rotate => v[4] += d.x * 0.6,
+                    Tool::Rotate => {
+                        v[4] += d.x * 0.6;
+                        v[3] += d.y * 0.6;
+                    }
                     _ => {
                         let f = (1.0 + (d.x - d.y) * 0.006).max(0.1);
                         (6..9).for_each(|a| v[a] *= f);
@@ -662,7 +687,7 @@ impl App {
         let logo = self.logo.get_or_insert_with(|| logo_texture(ui.ctx()));
         p.image(logo.id(), at(86.0, 26.0, 30.0, 30.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         p.text(pos2(120.0, 41.0), Align2::LEFT_CENTER, "RuBlend", title(16.0), TEXT);
-        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export GLB (dengan tekstur)", "export glb"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Ke Dashboard", "quit")]);
+        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export GLB (dengan tekstur)", "export glb"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Export video MP4", "export mp4"), ("Tambah audio di frame ini", "audio add"), ("Hapus semua audio", "audio clear"), ("Ke Dashboard", "quit")]);
         let (i, frame) = (self.selected, self.frame);
         let grouped = self.items.get(i).is_some_and(|it| !it.group.is_empty());
         let edit = [("Undo".to_string(), "undo".to_string()), ("Redo".into(), "redo".into()), ("Duplikat".into(), format!("{} {i}", if grouped { "gdup" } else { "duplicate" })), ("Hapus".into(), format!("{} {i}", if grouped { "gdelete" } else { "delete" }))];
@@ -688,7 +713,7 @@ impl App {
             self.toggle_edit();
         }
         cmd = menu(ui, at(right - 142.0, 22.0, 44.0, 38.0), "", "View", false, &[("Depan", "view front"), ("Samping", "view side"), ("Atas", "view top"), ("Dari kamera", "view camera"), ("Fokus ke objek", "view focus"), ("Reset", "view reset")]).or(cmd);
-        let add: Vec<(String, String)> = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Lampu matahari", "Kamera"].iter().enumerate().map(|(n, s)| (s.to_string(), format!("add {n}"))).chain([("Library 3D...".to_string(), "library".to_string())]).collect();
+        let add: Vec<(String, String)> = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Lampu matahari", "Kamera"].iter().enumerate().map(|(n, s)| (s.to_string(), format!("add {n}"))).chain([("Lampu titik".to_string(), "add 10".to_string()), ("Partikel".to_string(), "add 11".to_string()), ("Kerangka manusia".to_string(), "humanoid 3".to_string()), ("Kerangka + jari".to_string(), "humanoid 3 jari".to_string()), ("Ikat objek ke tulang".to_string(), "autobind".to_string()), ("Library 3D...".to_string(), "library".to_string())]).collect();
         let add: Vec<(&str, &str)> = add.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         cmd = menu(ui, at(right - 96.0, 22.0, 40.0, 38.0), "", "Add", false, &add).or(cmd);
         cmd = library_menu(ui, at(right - 190.0, 66.0, 1.0, 1.0)).or(cmd);
@@ -701,6 +726,15 @@ impl App {
             Some("") | None => {}
             Some("import") => {
                 (self.host)("import", "", "");
+            }
+            Some(c) if c.starts_with("audio ") => {
+                if let Some(stem) = self.file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()) {
+                    if c == "audio add" {
+                        (self.host)("audio", &format!("{}", self.frame), &stem);
+                    } else {
+                        (self.host)("audio_hapus", "", &stem);
+                    }
+                }
             }
             Some(c) if c.starts_with("export ") => self.export(&c[7..]),
             Some(c) if c.starts_with("view ") => self.look(&c[5..]),
@@ -786,7 +820,7 @@ impl App {
             "side" => (self.yaw, self.pitch) = (std::f32::consts::FRAC_PI_2, 0.0),
             "top" => (self.yaw, self.pitch) = (0.0, 1.4),
             "focus" => self.target = self.center(),
-            "camera" => match self.items.iter().find(|i| i.kind == 7).map(|i| i.pose(self.frame)) {
+            "camera" => match self.items.iter().find(|i| i.kind == 7).map(|i| i.pose(self.time())) {
                 Some(v) => {
                     self.target = [0.0; 3];
                     (self.pitch, self.yaw) = (v[3].to_radians(), v[4].to_radians());
@@ -840,6 +874,23 @@ impl App {
 
     fn export(&mut self, kind: &str) {
         let Some(saved) = data("save") else { return };
+        if kind == "mp4" {
+            // frame 1 sampai keyframe terakhir, maksimal 10 detik
+            let last = saved.lines().skip(1).filter_map(|l| l.split(';').nth(6)).flat_map(rig::parse_keys).map(|k| k.0).chain(saved.lines().skip(1).filter_map(|l| l.split(';').nth(12)).flat_map(|t| crate::shape::parse(t).into_iter().flat_map(|s| s.keys).map(|k| k.0))).max().unwrap_or(0).max(if saved.lines().any(|l| l.starts_with("11;")) { 96 } else { 0 }).min(240);
+            let Some(root) = self.file.as_ref().and_then(|f| f.parent()).and_then(|f| f.parent()) else { return };
+            let folder = root.join("frames");
+            let _ = std::fs::remove_dir_all(&folder);
+            let ok = last > 0 && std::fs::create_dir_all(&folder).is_ok() && (1..=last).all(|n| {
+                data(&format!("png {n}\n{saved}")).and_then(|s| decode_base64(&s)).is_some_and(|png| std::fs::write(folder.join(format!("{n:04}.png")), png).is_ok())
+            });
+            if ok {
+                let stem = self.file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                (self.host)("ekspor", "rublend.mp4", &stem);
+            } else {
+                self.message = "gagal: butuh animasi (keyframe) dulu".into();
+            }
+            return;
+        }
         let bytes = match kind {
             "m3d" => Some(saved.into_bytes()),
             "glb" => data(&format!("glb\n{saved}")).and_then(|s| decode_base64(&s)),
@@ -1052,7 +1103,7 @@ impl App {
                 let on = n == self.selected;
                 ui.painter().rect(r, 8.0, if on { Color32::from_rgb(40, 48, 78) } else { PANEL }, Stroke::new(1.0_f32, if on { BLUE } else { LINE }), StrokeKind::Inside);
                 let color = if it.hidden { OFF } else { TEXT };
-                let kind = match it.kind { 6 => I_FLARE, 7 => I_VIDEOCAM, _ => I_DEPLOYED_CODE };
+                let kind = match it.kind { 6 | 10 | 11 => I_FLARE, 7 => I_VIDEOCAM, _ => I_DEPLOYED_CODE };
                 ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, kind, icon_font(16.0), color);
                 ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, &it.name, body(13.0), color);
                 let e = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), vec2(36.0, 36.0));
@@ -1244,6 +1295,7 @@ impl App {
         let playing = self.playing.is_some();
         if button(ui, at(128.0, y, 48.0, 48.0), if playing { I_PAUSE } else { I_PLAY_ARROW }, "", true, true) {
             self.playing = if playing { None } else { Some(ui.input(|i| i.time)) };
+            self.between = 0.0;
         }
         if button(ui, at(180.0, y, 48.0, 48.0), I_SKIP_NEXT, "", false, true) {
             self.frame = 250;
@@ -1284,6 +1336,7 @@ impl App {
                 self.frame = (self.frame - 1 + step) % 250 + 1;
                 self.playing = Some(start + step as f64 / 24.0);
             }
+            self.between = ((now - self.playing.unwrap_or(now)) * 24.0).clamp(0.0, 0.99) as f32;
             ui.ctx().request_repaint();
         }
     }
