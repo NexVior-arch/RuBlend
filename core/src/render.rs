@@ -131,7 +131,7 @@ fn items(data: &str, frame: i64) -> Vec<Item> {
     }).flatten().collect();
     for it in &mut list {
         if it.kind == 11 {
-            it.placed = particles(&it.v, frame);
+            it.placed = Vec::new();
             continue;
         }
         let shapes = crate::shape::parse(&it.shapes);
@@ -196,29 +196,33 @@ fn keys(text: &str) -> Vec<crate::rig::Key> {
     crate::rig::parse_keys(text)
 }
 
-/// Air mancur 80 partikel, umur 48 frame, berulang. Scale: x = sebaran, y = tinggi, z = ukuran.
-/// Dihitung dari nomor frame saja, jadi hasilnya selalu sama.
-fn particles(v: &[f32; 9], frame: i64) -> Vec<(Face, Face)> {
-    let size = 0.06 * v[8].abs();
-    (0..80u32).flat_map(|n| {
-        let rnd = |salt: u32| (n.wrapping_mul(2654435761).wrapping_add(salt).wrapping_mul(2246822519) >> 16) as f32 / 65535.0;
-        let age = ((frame as f32 + n as f32 * 0.6) % 48.0) / 48.0;
-        let (angle, reach) = (rnd(1) * std::f32::consts::TAU, rnd(7919) * v[6]);
-        let c = [angle.cos() * reach * age, v[7] * (0.7 + 0.3 * rnd(104729)) * 4.0 * age * (1.0 - 0.75 * age), angle.sin() * reach * age];
-        let p: [V; 4] = [[1., 1., 1.], [-1., -1., 1.], [-1., 1., -1.], [1., -1., -1.]]
-            .map(|d: V| std::array::from_fn(|k| c[k] + d[k] * size));
-        [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]].map(|f| {
-            let local: Face = f.iter().map(|&i| p[i]).collect();
-            // ikut posisi dan rotasi emitter, bukan skalanya
-            let placed: Face = local.iter().map(|&q| world(q, &[v[0], v[1], v[2], v[3], v[4], v[5], 1.0, 1.0, 1.0])).collect();
-            (local, placed)
-        })
-    }).collect()
-}
-
 /// Opsi tambahan untuk screenshot MCP; default mati.
 #[derive(Clone, Copy, Default)]
-pub struct Fx { pub wireframe: bool, pub uv_checker: bool, pub ggx: bool, pub shadows: bool, pub dof: f32 }
+pub struct Fx { pub wireframe: bool, pub uv_checker: bool, pub ggx: bool, pub shadows: bool, pub dof: f32, pub sky: bool, pub glow: bool, pub bounce: bool, pub noise: f32, pub bump: f32, pub rough_var: bool, pub softbox: bool, pub cinematic: bool }
+
+impl Fx {
+    /// Paket siap pakai untuk export "+ VFX".
+    pub fn cinema() -> Self {
+        Fx { sky: true, glow: true, shadows: true, softbox: true, bounce: true, ggx: true, cinematic: true, ..Default::default() }
+    }
+}
+
+/// Value noise 3D halus, hasil 0..1.
+fn noise3(p: V) -> f32 {
+    let cell = p.map(|x| x.floor() as i32);
+    let f: V = std::array::from_fn(|k| { let t = p[k] - p[k].floor(); t * t * (3.0 - 2.0 * t) });
+    (0..8).map(|c| {
+        let o = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+        let mut h = (cell[0].wrapping_add(o[0]) as u32).wrapping_mul(374761393) ^ (cell[1].wrapping_add(o[1]) as u32).wrapping_mul(668265263) ^ (cell[2].wrapping_add(o[2]) as u32).wrapping_mul(2147483647);
+        h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+        let weight: f32 = (0..3).map(|k| if o[k] == 1 { f[k] } else { 1.0 - f[k] }).product();
+        weight * ((h >> 8) as f32 / 16_777_215.0)
+    }).sum()
+}
+
+fn fbm(p: V) -> f32 {
+    noise3(p) * 0.65 + noise3(p.map(|x| x * 2.7)) * 0.35
+}
 thread_local!(pub static FX: std::cell::Cell<Fx> = Default::default());
 
 const SHADOW: usize = 512;
@@ -618,6 +622,9 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
         h: height * 2,
     };
     let (w, h) = (cam.w, cam.h);
+    // air digambar terakhir supaya yang di bawahnya sudah ada
+    let mut items = items;
+    items.sort_by_key(|i| i.shapes == "water");
     let fx = FX.with(|f| f.get());
     let shadow = fx.shadows.then(|| shadow_map(&items, sun(&items).unwrap_or([0.4, 0.8, 0.5]), [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0), radius));
     let mut pix = vec![BG; w * h];
@@ -648,10 +655,20 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
     });
     let mut textures: HashMap<String, Option<Vec<[u8; 3]>>> = HashMap::new();
     // point light: posisi di ruang kamera, warna x terang (scale x)
-    let lamps: Vec<(V, V)> = items.iter().filter(|i| i.kind == 10).map(|l| {
+    let mut lamps: Vec<(V, V)> = items.iter().filter(|i| i.kind == 10).map(|l| {
         let c = std::array::from_fn(|k| ((l.color >> (16 - 8 * k)) & 255) as f32 / 255.0 * l.v[6].max(0.0) * 2.0);
         (cam.view([l.v[0], l.v[1], l.v[2]]), c)
     }).collect();
+    // api dan ledakan ikut menerangi sekitarnya
+    for e in items.iter().filter(|i| i.kind == 11) {
+        let t = frame.max(1) as f32;
+        let power = match e.shapes.as_str() {
+            "fire" => 0.4 + 0.08 * (t * 1.7).sin() + 0.05 * (t * 4.1).sin(),
+            "explosion" => 1.8 * (1.0 - (t % 48.0) / 24.0).max(0.0),
+            _ => continue,
+        } * e.v[8].abs();
+        lamps.push((cam.view([e.v[0], e.v[1] + 0.5 * e.v[7].abs(), e.v[2]]), [power, power * 0.55, power * 0.2]));
+    }
     for it in &items {
         let tex = textures.entry(it.tex.clone()).or_insert_with(|| crate::material::rgb(&it.tex));
         for (face, points) in &it.placed {
@@ -673,6 +690,17 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                 }
             }
             let uv = uvs(face, it.tile);
+            if fx.softbox {
+                light = light.map(|l| l * 0.75 + 0.06);
+            }
+            // pantulan tiruan: biru dari langit di atas, hangat dari tanah di bawah
+            if fx.bounce {
+                let (a, o) = (cam.view([0.0, 1.0, 0.0]), cam.view([0.0, 0.0, 0.0]));
+                let up = ((a[0] - o[0]) * n[0] + (a[1] - o[1]) * n[1] + (a[2] - o[2]) * n[2]).clamp(-1.0, 1.0) * 0.5 + 0.5;
+                for (k, (sky, ground)) in [(0.10, 0.18), (0.14, 0.14), (0.22, 0.08)].into_iter().enumerate() {
+                    light[k] += sky * up + ground * (1.0 - up);
+                }
+            }
             // GGX (distribusi sorot) per face; kamera menghadap +z di ruang pandang
             let spec = if fx.ggx {
                 let half: V = [key[0], key[1], key[2] + 1.0];
@@ -735,8 +763,8 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                             let mut open = 0;
                             for dy in -1..=1i64 {
                                 for dx in -1..=1i64 {
-                                    let sx = (q[0] as i64 + dx).clamp(0, SHADOW as i64 - 1) as usize;
-                                    let sy = (q[1] as i64 + dy).clamp(0, SHADOW as i64 - 1) as usize;
+                                    let sx = (q[0] as i64 + dx * if fx.softbox { 5 } else { 1 }).clamp(0, SHADOW as i64 - 1) as usize;
+                                    let sy = (q[1] as i64 + dy * if fx.softbox { 5 } else { 1 }).clamp(0, SHADOW as i64 - 1) as usize;
                                     if q[2] + radius * 0.03 >= map[sy * SHADOW + sx] { open += 1; }
                                 }
                             }
@@ -754,8 +782,95 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                             let (bc, ca, ab) = (edge(u, b, c), edge(v, c, a), edge(t, a, b));
                             if bc || (ca && i + 2 == face.len()) || (ab && i == 1) { color = 0xff10_1010; }
                         }
+                        if fx.noise > 0.0 || fx.bump > 0.0 || fx.rough_var {
+                            let spot: V = std::array::from_fn(|c| (u * points[k[0]][c] * a[2] + v * points[k[1]][c] * b[2] + t * points[k[2]][c] * zc) / z);
+                            let base = fbm(spot.map(|x| x * 4.0));
+                            let mut gain = 1.0 + (base - 0.5) * fx.noise;
+                            if fx.bump > 0.0 {
+                                // beda tinggi ke arah cahaya = terang/gelap tonjolan
+                                let toward = fbm([spot[0] * 4.0 + 0.12, spot[1] * 4.0 + 0.2, spot[2] * 4.0 + 0.12]);
+                                gain *= 1.0 + (base - toward) * fx.bump * 2.0;
+                            }
+                            if fx.rough_var {
+                                gain *= 1.0 + (noise3(spot.map(|x| x * 9.0)) - 0.5) * (0.15 + spec / 255.0);
+                            }
+                            color = [16, 8, 0].iter().fold(0xff00_0000, |o, s| o | ((((color >> s) & 255) as f32 * gain).clamp(0.0, 255.0) as u32) << s);
+                        }
                         pix[at] = color;
                     }
+                }
+            }
+        }
+    }
+    // langit gradasi di area kosong
+    if fx.sky {
+        for (y, row) in pix.chunks_mut(w).enumerate() {
+            let t = (y as f32 / h as f32 * 1.6).min(1.0);
+            let mix = |top: f32, low: f32| (top + (low - top) * t) as u32;
+            let color = 0xff00_0000 | mix(70.0, 190.0) << 16 | mix(125.0, 215.0) << 8 | mix(200.0, 235.0);
+            for p in row.iter_mut().filter(|p| **p == BG) {
+                *p = color;
+            }
+        }
+    }
+    // pembiasan air: objek berpreset "water" membengkokkan apa yang ada di belakangnya
+    let water: Vec<(V, V, V)> = items.iter().filter(|i| i.shapes == "water").flat_map(|i| &i.placed).flat_map(|(_, p)| {
+        let s: Vec<V> = p.iter().filter_map(|&p| cam.project(p)).collect();
+        (1..s.len().saturating_sub(1)).map(|i| (s[0], s[i], s[i + 1])).collect::<Vec<_>>()
+    }).collect();
+    if !water.is_empty() {
+        let behind = pix.clone();
+        for (a, b, c) in water {
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if area.abs() < 1e-3 { continue; }
+            for y in a[1].min(b[1]).min(c[1]).max(0.0) as usize..(a[1].max(b[1]).max(c[1]).max(0.0) as usize + 1).min(h) {
+                for x in a[0].min(b[0]).min(c[0]).max(0.0) as usize..(a[0].max(b[0]).max(c[0]).max(0.0) as usize + 1).min(w) {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let u = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / area;
+                    let v = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / area;
+                    if u < 0.0 || v < 0.0 || u + v > 1.0 { continue; }
+                    // hanya permukaan air yang paling depan
+                    if u * a[2] + v * b[2] + (1.0 - u - v) * c[2] < depth[y * w + x] * 0.999 { continue; }
+                    let time = frame as f32 * 0.08;
+                    let dx = (noise3([x as f32 / 22.0, y as f32 / 9.0, time]) - 0.5) * 26.0;
+                    let dy = (noise3([x as f32 / 18.0 + 40.0, y as f32 / 9.0, time]) - 0.5) * 16.0;
+                    let from = behind[((y as f32 + dy).max(0.0) as usize).min(h - 1) * w + ((x as f32 + dx).max(0.0) as usize).min(w - 1)];
+                    let shine = if noise3([x as f32 / 14.0, y as f32 / 4.0, time * 2.0]) > 0.72 { 55.0 } else { 0.0 };
+                    let mut out = 0xff00_0000;
+                    for (s, tint) in [(16, 40.0), (8, 110.0), (0, 160.0)] {
+                        out |= (((from >> s) & 255) as f32 * 0.65 + tint * 0.35 + shine).min(255.0) as u32 * (1 << s);
+                    }
+                    pix[y * w + x] = out;
+                }
+            }
+        }
+    }
+    // partikel: bulatan lembut, diuji kedalaman, dari yang terjauh
+    for it in items.iter().filter(|i| i.kind == 11) {
+        let preset = it.shapes.as_str();
+        let sprite = (preset == "studio").then(crate::particles::studio_sprite);
+        let mut dots: Vec<(V, crate::particles::Dot)> = crate::particles::dots(preset, &it.v, frame.max(1) as f32)
+            .into_iter().filter_map(|d| Some((cam.project(d.pos)?, d))).collect();
+        dots.sort_by(|a, b| a.0[2].total_cmp(&b.0[2]));
+        for (at, d) in dots {
+            let rx = (d.radius * h as f32 * 1.3 * at[2]).max(1.0);
+            let ry = rx * d.stretch;
+            for y in (at[1] - ry).max(0.0) as usize..((at[1] + ry).max(0.0) as usize + 1).min(h) {
+                for x in (at[0] - rx).max(0.0) as usize..((at[0] + rx).max(0.0) as usize + 1).min(w) {
+                    let i = y * w + x;
+                    if depth[i] > at[2] { continue; }
+                    let t = crate::particles::texel(sprite.as_deref(), (x as f32 - at[0]) / rx, (y as f32 - at[1]) / ry);
+                    let alpha = d.alpha * t[3];
+                    if alpha <= 0.004 { continue; }
+                    let old = pix[i];
+                    let mut out = 0xff00_0000;
+                    for (c, s) in [16, 8, 0].into_iter().enumerate() {
+                        let under = ((old >> s) & 255) as f32;
+                        let over = d.color[c] * t[c];
+                        let value = if d.add { under + over * alpha } else { under + (over - under) * alpha };
+                        out |= (value.clamp(0.0, 255.0) as u32) << s;
+                    }
+                    pix[i] = out;
                 }
             }
         }
@@ -778,6 +893,44 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                 }
                 pix[y * w + x] = 0xff00_0000 | (sum[0] / count) << 16 | (sum[1] / count) << 8 | sum[2] / count;
             }
+        }
+    }
+    // glow: bagian sangat terang merembes ke sekitarnya
+    if fx.glow {
+        let sharp = pix.clone();
+        let bright = |p: u32, s: u32| ((p >> s) & 255).saturating_sub(225);
+        for y in 0..h {
+            for x in 0..w {
+                let mut add = [0u32; 3];
+                for sy in (y.saturating_sub(8)..(y + 9).min(h)).step_by(4) {
+                    for sx in (x.saturating_sub(8)..(x + 9).min(w)).step_by(4) {
+                        for (c, s) in [16, 8, 0].into_iter().enumerate() {
+                            add[c] += bright(sharp[sy * w + sx], s);
+                        }
+                    }
+                }
+                let mut out = 0xff00_0000;
+                for (c, s) in [16, 8, 0].into_iter().enumerate() {
+                    out |= (((sharp[y * w + x] >> s) & 255) + add[c] / 10).min(255) << s;
+                }
+                pix[y * w + x] = out;
+            }
+        }
+    }
+    // sinematik: kontras, rona hangat di terang dan dingin di gelap, tepi digelapkan
+    if fx.cinematic {
+        for (i, p) in pix.iter_mut().enumerate() {
+            let (dx, dy) = ((i % w) as f32 / w as f32 - 0.5, (i / w) as f32 / h as f32 - 0.5);
+            let edge = 1.0 - (dx * dx + dy * dy) * 0.7;
+            let c = [16, 8, 0].map(|s| ((*p >> s) & 255) as f32 / 255.0);
+            let warm = (c[0] + c[1] + c[2]) / 3.0 - 0.5;
+            let mut out = 0xff00_0000;
+            for (k, s) in [16, 8, 0].into_iter().enumerate() {
+                let curve = c[k] * c[k] * (3.0 - 2.0 * c[k]);
+                let tone = (c[k] + (curve - c[k]) * 0.5) * (1.0 + warm * [0.12, 0.02, -0.12][k]);
+                out |= ((tone * edge * 255.0).clamp(0.0, 255.0) as u32) << s;
+            }
+            *p = out;
         }
     }
     // gambar 2x diperkecil

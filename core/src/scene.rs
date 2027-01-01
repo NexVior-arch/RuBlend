@@ -319,6 +319,10 @@ impl Scene {
         Ok(())
     }
 
+    pub fn subdivide(&mut self, i: usize, levels: usize) -> Result<(), String> {
+        self.with_mesh(i, |m| (0..levels.clamp(1, 3)).try_for_each(|_| m.subdivide()))
+    }
+
     pub fn move_points(&mut self, i: usize, ids: &[usize], by: [f32; 3]) -> Result<(), String> {
         self.with_mesh(i, |m| m.move_points(ids, by))
     }
@@ -761,6 +765,35 @@ impl Scene {
         fields[12] = crate::shape::write(shapes);
     }
 
+    pub fn set_preset(&mut self, i: usize, preset: &str) -> Result<(), String> {
+        self.check(i)?;
+        if self.objects[i].fields[0] != "11" || !crate::particles::PRESETS.contains(&preset) {
+            return Err(format!("perlu objek particles dan preset: {}", crate::particles::PRESETS.join(", ")));
+        }
+        let fields = &mut self.objects[i].fields;
+        if fields.len() < 13 {
+            fields.resize(13, String::new());
+        }
+        fields[12] = preset.to_string();
+        Ok(())
+    }
+
+    pub fn set_water(&mut self, i: usize) -> Result<(), String> {
+        self.check(i)?;
+        self.remember();
+        let fields = &mut self.objects[i].fields;
+        if fields.len() < 13 {
+            fields.resize(13, String::new());
+        }
+        fields[12] = "water".to_string();
+        Ok(())
+    }
+
+    pub fn transform_of(&self, i: usize) -> Result<[f32; 9], String> {
+        self.check(i)?;
+        Ok(self.objects[i].transform())
+    }
+
     /// Ganti kurva satu keyframe. Dipanggil setelah "key", jadi ikut satu undo.
     pub fn set_curve(&mut self, i: usize, frame: u32, curve: usize) {
         let from: Vec<String> = self.objects[i].fields[6].split('|').filter(|k| !k.is_empty()).map(|k| {
@@ -898,6 +931,12 @@ impl Scene {
             "merge" | "fill" => {
                 let ids = args.get(2).ok_or("titik salah")?.split('+').map(|x| x.parse::<usize>().map_err(|_| "titik salah".to_string())).collect::<Result<Vec<_>, _>>()?;
                 self.join_points(index(1)?, &ids, args[0] == "fill").map(|_| String::new())
+            }
+            "particles" => {
+                let preset = args.get(1).copied().unwrap_or("fountain").to_string();
+                let i = self.add(11)?;
+                self.set_preset(i, &preset)?;
+                Ok(i.to_string())
             }
             "humanoid" => {
                 let height = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.1, 100.0);

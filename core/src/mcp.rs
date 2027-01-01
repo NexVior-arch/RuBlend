@@ -191,7 +191,7 @@ fn tools() -> Vec<Value> {
         tool("delete_keyframe", "Hapus keyframe.", "index:integer:! frame:integer:!"),
         tool("duplicate_object", "Duplikat objek.", "index:integer:!"),
         tool("delete_object", "Hapus objek. Indeks setelahnya bergeser.", "index:integer:!"),
-        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number wireframe:boolean uv_checker:boolean ggx:boolean shadows:boolean dof:number"),
+        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number wireframe:boolean uv_checker:boolean ggx:boolean shadows:boolean dof:number sky:boolean glow:boolean bounce:boolean noise:number bump:number roughness_variation:boolean softbox:boolean cinematic:boolean"),
         tool("set_group", "Masukkan objek ke grup bernama name. name kosong = keluar grup.", "index:integer:! name:string:!"),
         tool("move_group", "Geser (by) dan perbesar (factor) seluruh grup milik objek index, termasuk keyframe.", "index:integer:! by:vec factor:number"),
         tool("set_modifier", "Array (1..10 salinan sepanjang X, jarak gap) dan mirror X.", "index:integer:! array:integer gap:number mirror:boolean"),
@@ -201,6 +201,11 @@ fn tools() -> Vec<Value> {
         tool("loop_cut", "Edit mode: potongan melingkar mulai dari garis antara titik a dan b.", "index:integer:! a:integer:! b:integer:!"),
         tool("add_bones", "Buat banyak tulang sekaligus (sampai 2000). Tiap item: {name, head:[x,y,z], tail:[x,y,z], parent (nama, kosong = akar)}. y ke atas.", "bones:list:!"),
         tool("add_humanoid", "Buat kerangka manusia 17 tulang (pinggul, perut, dada, leher, kepala, lengan_atas/lengan_bawah/tangan/paha/betis/kaki _kiri/_kanan). fingers=true menambah 30 tulang jari: jari_{jempol,telunjuk,tengah,manis,kelingking}{1,2,3}_{kiri,kanan}.", "height:number fingers:boolean"),
+        tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw). Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:!"),
+        tool("subdivide", "Subdivision surface Catmull-Clark: haluskan objek. levels 1..3.", "index:integer:! levels:integer"),
+        tool("run_script", "Jalankan skrip Rhai untuk membangun scene dengan bebas (loop, rumus, fungsi). Panggil tool lain dengan tool(nama, #{argumen}), hasilnya teks; print() untuk keluaran. Contoh: for x in 0..10 { tool(\"add_object\", #{type: \"cube\"}); tool(\"set_transform\", #{index: x, location: [x * 1.5, 0.0, 0.0]}); } Indeks objek baru ada di hasil tool. Bentuk bebas: susun teks OBJ lalu import_obj. Gagal = semua dibatalkan.", "script:string:!"),
+        tool("set_water", "Jadikan objek (mis. plane) permukaan air yang membiaskan benda di belakangnya; bergerak menurut frame. Lihat lewat screenshot.", "index:integer:!"),
+        tool("scatter", "Instance scattering: sebar count salinan objek secara acak dalam radius (x,z), dengan putaran dan ukuran acak.", "index:integer:! count:integer:! radius:number:! seed:integer"),
         tool("add_blendshape", "Buat blendshape (ekspresi): vertex dalam radius dari center digeser sebesar offset, koordinat lokal objek. Nama sama bisa dipanggil berkali-kali (mis. dua sudut bibir). Objek butuh vertex cukup rapat; cek list_faces.", "index:integer:! name:string:! center:vec:! radius:number:! offset:vec:!"),
         tool("set_blendshape", "Keyframe bobot blendshape (0 = netral, 1 = penuh) di frame tertentu.", "index:integer:! name:string:! frame:integer:! weight:number:!"),
         tool("two_bone_ik", "IK dua tulang: putar upper dan lower supaya ujung lower sampai ke target (koordinat dunia), lalu simpan keyframe.", "upper:string:! lower:string:! target:vec:! frame:integer:!"),
@@ -302,12 +307,13 @@ fn call_content(s: &mut Scene, name: &str, a: &Args) -> Result<Value, String> {
         "screenshot" => {
             let frame = a.get("frame").and_then(Value::as_f64).unwrap_or(0.0) as i64;
             let on = |k: &str| a.get(k).and_then(Value::as_bool) == Some(true);
-            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: on("wireframe"), uv_checker: on("uv_checker"), ggx: on("ggx"), shadows: on("shadows"), dof: real(a, "dof", 0.0).clamp(0.0, 5.0) }));
+            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: on("wireframe"), uv_checker: on("uv_checker"), ggx: on("ggx"), shadows: on("shadows"), sky: on("sky"), glow: on("glow"), bounce: on("bounce"), noise: real(a, "noise", 0.0).clamp(0.0, 1.5), bump: real(a, "bump", 0.0).clamp(0.0, 2.0), rough_var: on("roughness_variation"), softbox: on("softbox"), cinematic: on("cinematic"), dof: real(a, "dof", 0.0).clamp(0.0, 5.0) }));
             let png = crate::render::png(&s.save(), frame, real(a, "yaw", 40.0), real(a, "pitch", 28.0), real(a, "distance", 0.0), 640, 360);
             crate::render::FX.with(|f| f.set(Default::default()));
             Ok(json!({"type":"image","data":crate::material::base64(&png),"mimeType":"image/png"}))
         }
         "batch" => batch(s, a).map(|t| json!({"type":"text","text":t})),
+        "run_script" => crate::script::run(s, a.get("script").and_then(Value::as_str).unwrap_or("")).map(|t| json!({"type":"text","text":t})),
         _ => call(s, name, a).map(|t| json!({"type":"text","text":t})),
     }
 }
@@ -341,7 +347,7 @@ fn batch(s: &mut Scene, a: &Args) -> Res {
     Ok(out.join("\n"))
 }
 
-fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
+pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
     let ok = || Ok("OK".to_string());
     match name {
         "list_scene" => {
@@ -388,6 +394,36 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
             }
             s.set_shapes(i, &shapes);
             return Ok("Blendshape disimpan".into());
+        }
+        "set_particles" => {
+            let i = num(a, "index")? as usize;
+            s.set_preset(i, a.get("preset").and_then(Value::as_str).unwrap_or(""))?;
+            return Ok("Preset partikel dipasang".into());
+        }
+        "set_water" => {
+            let i = num(a, "index")? as usize;
+            s.set_water(i)?;
+            return Ok("Objek jadi air".into());
+        }
+        "scatter" => {
+            let i = num(a, "index")? as usize;
+            let count = (num(a, "count")? as usize).clamp(1, 200);
+            let radius = real(a, "radius", 3.0).clamp(0.1, 500.0);
+            let mut seed = a.get("seed").and_then(Value::as_u64).unwrap_or(1) as u32 | 1;
+            let mut rnd = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as f32 / u32::MAX as f32
+            };
+            let base = s.transform_of(i)?;
+            for _ in 0..count {
+                let new: usize = run(s, &format!("duplicate {i}"))?.split_whitespace().last().and_then(|x| x.parse().ok()).ok_or("gagal duplikat")?;
+                let (angle, reach, size) = (rnd() * std::f32::consts::TAU, rnd().sqrt() * radius, 0.7 + rnd() * 0.6);
+                run(s, &format!("set {new} {} {} {} {} {} {} {} {} {}", base[0] + angle.cos() * reach, base[1], base[2] + angle.sin() * reach,
+                    base[3], base[4] + rnd() * 360.0, base[5], base[6] * size, base[7] * size, base[8] * size))?;
+            }
+            return Ok(format!("{count} salinan disebar"));
         }
         "two_bone_ik" => {
             let frame = num(a, "frame")? as u32;
@@ -494,12 +530,17 @@ fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         }
         "undo" => return run(s, "undo").map(|r| format!("undo: {r}")),
         "set_transform" | "set_material" | "apply_material" | "create_material" | "set_tiling" | "save_material"
-        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" => {}
+        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" | "subdivide" => {}
         _ => return Err("tool tidak dikenal".into()),
     }
     let i = num(a, "index")?;
     exists(s, i)?;
     match name {
+        "subdivide" => {
+            s.to_mesh(i as usize)?;
+            s.subdivide(i as usize, a.get("levels").and_then(Value::as_u64).unwrap_or(1) as usize)?;
+            return Ok("Mesh dihaluskan".into());
+        }
         "set_transform" => transform(s, i, a)?,
         "apply_material" => s.apply_preset(i, text(a, "name")?)?,
         "set_tiling" => s.set_tiling(i, real(a, "tiling", 1.0))?,
@@ -677,7 +718,7 @@ mod fx_tests {
         let shot = || crate::render::png(&s.save(), 0, 30.0, 30.0, 8.0, 160, 90);
         let plain = shot();
         for fx in [(true, false, false, false, 0.0), (false, true, false, false, 0.0), (false, false, false, false, 2.0)] {
-            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: fx.0, uv_checker: fx.1, ggx: fx.2, shadows: fx.3, dof: fx.4 }));
+            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: fx.0, uv_checker: fx.1, ggx: fx.2, shadows: fx.3, dof: fx.4, ..Default::default() }));
             assert_ne!(plain, shot());
         }
         crate::render::FX.with(|f| f.set(crate::render::Fx { shadows: true, ggx: true, ..Default::default() }));
@@ -697,5 +738,43 @@ mod shape_tests {
         call("set_blendshape", serde_json::json!({"index":0,"name":"senyum","frame":12,"weight":1}));
         let shot = |f| crate::render::png(&s.save(), f, 90.0, 0.0, 6.0, 128, 72);
         assert_ne!(shot(1), shot(12));
+    }
+}
+
+#[cfg(test)]
+mod sky_tests {
+    #[test]
+    fn sky_glow_bounce_change_picture() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        let shot = || crate::render::png(&s.save(), 0, 30.0, 25.0, 7.0, 160, 90);
+        let plain = shot();
+        for (sky, bounce) in [(true, false), (false, true)] {
+            crate::render::FX.with(|f| f.set(crate::render::Fx { sky, bounce, ..Default::default() }));
+            assert_ne!(plain, shot());
+        }
+        crate::render::FX.with(|f| f.set(crate::render::Fx { sky: true, glow: true, ..Default::default() }));
+        shot();
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    #[test]
+    fn detail_effects_and_scatter() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        let args = serde_json::json!({"index":0,"count":5,"radius":4});
+        super::call(&mut s, "scatter", args.as_object().unwrap()).unwrap();
+        assert_eq!(s.save().lines().count(), 7);
+        let shot = |s: &crate::scene::Scene| crate::render::png(&s.save(), 1, 30.0, 35.0, 12.0, 160, 90);
+        let plain = shot(&s);
+        for (noise, bump) in [(1.0, 0.0), (0.0, 1.0)] {
+            crate::render::FX.with(|f| f.set(crate::render::Fx { noise, bump, rough_var: true, softbox: true, shadows: true, ggx: true, ..Default::default() }));
+            assert_ne!(plain, shot(&s));
+        }
+        crate::render::FX.with(|f| f.set(Default::default()));
+        s.set_water(0).unwrap();
+        assert_ne!(plain, shot(&s));
     }
 }

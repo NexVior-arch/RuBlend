@@ -7,6 +7,8 @@ use mesh3d::material;
 #[allow(unused_imports)]
 use mesh3d::rig;
 use mesh3d::shape;
+use mesh3d::particles;
+use mesh3d::render;
 
 #[cfg(not(target_os = "android"))]
 #[path = "../src/ui.rs"]

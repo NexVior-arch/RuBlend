@@ -337,3 +337,72 @@ mod tests {
         assert_eq!(Mesh::parse(&m.write()).unwrap().faces, m.faces);
     }
 }
+
+impl Mesh {
+    /// Catmull-Clark (algoritma publik 1978): tiap sisi jadi beberapa quad yang lebih halus.
+    pub fn subdivide(&mut self) -> Result<(), String> {
+        use std::collections::BTreeMap;
+        if self.faces.iter().map(Vec::len).sum::<usize>() > 20_000 {
+            return Err("mesh terlalu padat untuk di-subdivide".into());
+        }
+        let mean = |list: &[V]| -> V { std::array::from_fn(|k| list.iter().map(|p| p[k]).sum::<f32>() / list.len() as f32) };
+        let centers: Vec<V> = self.faces.iter().map(|f| mean(&f.iter().map(|&i| self.points[i]).collect::<Vec<_>>())).collect();
+        let key = |a: usize, b: usize| (a.min(b), a.max(b));
+        let mut edges: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        let mut around = vec![Vec::new(); self.points.len()];
+        for (n, f) in self.faces.iter().enumerate() {
+            for (j, &a) in f.iter().enumerate() {
+                edges.entry(key(a, f[(j + 1) % f.len()])).or_default().push(n);
+                around[a].push(n);
+            }
+        }
+        // titik sudut lama digeser
+        let mut points: Vec<V> = (0..self.points.len()).map(|v| {
+            let old = self.points[v];
+            let touching: Vec<(&(usize, usize), &Vec<usize>)> = edges.iter().filter(|(e, _)| e.0 == v || e.1 == v).collect();
+            let other = |e: &(usize, usize)| self.points[if e.0 == v { e.1 } else { e.0 }];
+            let border: Vec<V> = touching.iter().filter(|(_, f)| f.len() < 2).map(|(e, _)| other(e)).collect();
+            if border.len() == 2 {
+                return std::array::from_fn(|k| (border[0][k] + border[1][k] + 6.0 * old[k]) / 8.0);
+            }
+            let n = around[v].len() as f32;
+            if !border.is_empty() || n < 3.0 {
+                return old;
+            }
+            let f = mean(&around[v].iter().map(|&i| centers[i]).collect::<Vec<_>>());
+            let r = mean(&touching.iter().map(|(e, _)| mean(&[old, other(e)])).collect::<Vec<_>>());
+            std::array::from_fn(|k| (f[k] + 2.0 * r[k] + (n - 3.0) * old[k]) / n)
+        }).collect();
+        let face_base = points.len();
+        points.extend(&centers);
+        let mut mid = BTreeMap::new();
+        for (e, f) in &edges {
+            let mut list = vec![self.points[e.0], self.points[e.1]];
+            if f.len() == 2 {
+                list.extend(f.iter().map(|&i| centers[i]));
+            }
+            mid.insert(*e, points.len());
+            points.push(mean(&list));
+        }
+        self.faces = self.faces.iter().enumerate().flat_map(|(n, f)| {
+            let len = f.len();
+            (0..len).map(|j| vec![f[j], mid[&key(f[j], f[(j + 1) % len])], face_base + n, mid[&key(f[(j + len - 1) % len], f[j])]]).collect::<Vec<_>>()
+        }).collect();
+        self.points = points;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod subdivide_tests {
+    #[test]
+    fn cube_becomes_rounder() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        s.to_mesh(0).unwrap();
+        s.subdivide(0, 1).unwrap();
+        let line = s.save().lines().nth(1).unwrap().to_string();
+        let m = super::Mesh::parse(line.split(';').nth(10).unwrap()).unwrap();
+        assert_eq!((m.faces.len(), m.points.len()), (24, 26));
+    }
+}

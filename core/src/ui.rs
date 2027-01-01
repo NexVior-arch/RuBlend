@@ -4,6 +4,8 @@ use crate::command;
 use crate::glb::decode_base64;
 use crate::material::base64;
 use crate::rig::{self, Bone, Mat};
+use crate::particles;
+use crate::render;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 use std::collections::HashMap;
 
@@ -466,7 +468,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let (bones, mats) = self.skeleton();
         // (jarak, titik layar, warna, uv, tekstur) lalu diurutkan dari jauh ke dekat
-        let mut faces: Vec<(f32, [Pos2; 3], Color32, [Pos2; 3], Option<egui::TextureId>)> = Vec::new();
+        let mut faces: Vec<(((u8, f32), f32), [Pos2; 3], Color32, [Pos2; 3], Option<egui::TextureId>)> = Vec::new();
         let mut outline = Vec::new();
         for n in 0..self.items.len() {
             let (kind, mesh, tex) = {
@@ -537,7 +539,20 @@ impl App {
                             if a[0] >= a[1] && a[0] >= a[2] { 0 } else if a[1] >= a[2] { 1 } else { 2 }
                         };
                         let mut parts = Vec::new();
-                        split(*tri, level, &mut parts);
+                        // segitiga besar dipecah supaya urutan gambarnya tidak salah
+                        let w3 = tri.map(|p| world(p, &v));
+                        let longest = (0..3).map(|k| (0..3).map(|c| (w3[k][c] - w3[(k + 1) % 3][c]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
+                        let need = (longest / 1.5).max(1.0).log2().ceil().min(3.0) as u8;
+                        split(*tri, level.max(need), &mut parts);
+                        // lantai (menghadap atas, rendah, terlihat dari atas) digambar duluan, urut tinggi
+                        let up = self.view(world(*flat, &turn));
+                        let seen = self.eye(w3[0]);
+                        let normal = world(*flat, &turn);
+                        let length = normal.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+                        let floor = normal[1] / length > 0.99
+                            && w3.iter().all(|p| p[1] < 0.3)
+                            && -seen[0] * up[0] - seen[1] * up[1] + (self.dist - seen[2]) * up[2] > 0.0;
+                        let layer = if floor { (0u8, (w3[0][1] * 200.0).round()) } else { (1u8, 0.0) };
                         for part in parts {
                             let Some(screen) = part.iter().map(|&p| self.project(rig::deform(bind, &bones, &mats, world(p, &v)), rect)).collect::<Option<Vec<_>>>() else { continue };
                             let uv = part.map(|p| {
@@ -546,7 +561,7 @@ impl App {
                                 pos2((x + 1.0) * 0.5 * it.tile, (y + 1.0) * 0.5 * it.tile)
                             });
                             let depth = (screen[0].1 + screen[1].1 + screen[2].1) / 3.0;
-                            faces.push((depth, [screen[0].0, screen[1].0, screen[2].0], fill, uv, texture));
+                            faces.push(((layer, depth), [screen[0].0, screen[1].0, screen[2].0], fill, uv, texture));
                         }
                         if n == self.selected || self.wire {
                             // garis biru hanya dari sisi yang menghadap kamera
@@ -568,7 +583,10 @@ impl App {
                 }
             }
         }
-        faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+        faces.sort_by(|a, b| {
+            let ((la, da), (lb, db)) = (a.0, b.0);
+            la.0.cmp(&lb.0).then(la.1.total_cmp(&lb.1)).then(db.total_cmp(&da))
+        });
         if !self.wire {
             let mut mesh = egui::Mesh::default();
             for (_, points, fill, uv, texture) in &faces {
@@ -583,6 +601,40 @@ impl App {
                     mesh.vertices.push(egui::epaint::Vertex { pos: points[k], uv, color: *fill });
                 }
                 mesh.add_triangle(start, start + 1, start + 2);
+            }
+            painter.add(Shape::mesh(mesh));
+        }
+        // partikel bergerak di viewport (di atas geometri)
+        for line in self.last.lines().skip(1).filter(|l| l.starts_with("11;")) {
+            let f: Vec<&str> = line.split(';').collect();
+            let Some(mut v) = f.get(5).map(|t| { let mut v = [0.0f32; 9]; for (i, x) in t.split(',').take(9).enumerate() { v[i] = x.parse().unwrap_or(0.0); } v }) else { continue };
+            if let Some(k) = f.get(6).and_then(|t| rig::sample(&rig::parse_keys(t), self.frame as f32)) { v = k; }
+            let preset = f.get(12).copied().unwrap_or("");
+            let sprite = (preset == "studio").then(particles::studio_sprite);
+            let mut mesh = egui::Mesh::default();
+            for d in particles::dots(preset, &v, self.frame as f32) {
+                let (Some(mid), Some(top)) = (self.project(d.pos, rect), self.project([d.pos[0], d.pos[1] + d.radius, d.pos[2]], rect)) else { continue };
+                let r = mid.0.distance(top.0).max(1.5);
+                // kisi kecil; warna per titik diambil dari sprite
+                let n: u32 = if sprite.is_some() { 8 } else { 2 };
+                let start = mesh.vertices.len() as u32;
+                for y in 0..=n {
+                    for x in 0..=n {
+                        let (u, w) = (x as f32 / n as f32 * 2.0 - 1.0, y as f32 / n as f32 * 2.0 - 1.0);
+                        let t = particles::texel(sprite.as_deref(), u * 0.98, w * 0.98);
+                        let alpha = d.alpha * t[3];
+                        let c = |k: usize| (d.color[k] * t[k] * alpha) as u8;
+                        let color = Color32::from_rgba_premultiplied(c(0), c(1), c(2), if d.add { 0 } else { (alpha * 255.0) as u8 });
+                        mesh.vertices.push(egui::epaint::Vertex { pos: mid.0 + egui::vec2(u * r, w * r * d.stretch), uv: egui::epaint::WHITE_UV, color });
+                    }
+                }
+                for y in 0..n {
+                    for x in 0..n {
+                        let i = start + y * (n + 1) + x;
+                        mesh.add_triangle(i, i + 1, i + n + 1);
+                        mesh.add_triangle(i + 1, i + n + 2, i + n + 1);
+                    }
+                }
             }
             painter.add(Shape::mesh(mesh));
         }
@@ -687,7 +739,7 @@ impl App {
         let logo = self.logo.get_or_insert_with(|| logo_texture(ui.ctx()));
         p.image(logo.id(), at(86.0, 26.0, 30.0, 30.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         p.text(pos2(120.0, 41.0), Align2::LEFT_CENTER, "RuBlend", title(16.0), TEXT);
-        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export GLB (dengan tekstur)", "export glb"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Export video MP4", "export mp4"), ("Tambah audio di frame ini", "audio add"), ("Hapus semua audio", "audio clear"), ("Ke Dashboard", "quit")]);
+        let mut cmd = menu(ui, at(200.0, 22.0, 46.0, 38.0), "", "File", false, &[("Import OBJ / GLB / .m3d", "import"), ("Export .m3d", "export m3d"), ("Export GLB (dengan tekstur)", "export glb"), ("Export OBJ", "export obj"), ("Export script Blender", "export py"), ("Simpan gambar PNG", "export png"), ("Export video MP4", "export mp4"), ("Video MP4 + VFX", "export mp4+vfx"), ("Gambar PNG + VFX", "export png+vfx"), ("Tambah audio di frame ini", "audio add"), ("Hapus semua audio", "audio clear"), ("Ke Dashboard", "quit")]);
         let (i, frame) = (self.selected, self.frame);
         let grouped = self.items.get(i).is_some_and(|it| !it.group.is_empty());
         let edit = [("Undo".to_string(), "undo".to_string()), ("Redo".into(), "redo".into()), ("Duplikat".into(), format!("{} {i}", if grouped { "gdup" } else { "duplicate" })), ("Hapus".into(), format!("{} {i}", if grouped { "gdelete" } else { "delete" }))];
@@ -713,7 +765,7 @@ impl App {
             self.toggle_edit();
         }
         cmd = menu(ui, at(right - 142.0, 22.0, 44.0, 38.0), "", "View", false, &[("Depan", "view front"), ("Samping", "view side"), ("Atas", "view top"), ("Dari kamera", "view camera"), ("Fokus ke objek", "view focus"), ("Reset", "view reset")]).or(cmd);
-        let add: Vec<(String, String)> = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Lampu matahari", "Kamera"].iter().enumerate().map(|(n, s)| (s.to_string(), format!("add {n}"))).chain([("Lampu titik".to_string(), "add 10".to_string()), ("Partikel".to_string(), "add 11".to_string()), ("Kerangka manusia".to_string(), "humanoid 3".to_string()), ("Kerangka + jari".to_string(), "humanoid 3 jari".to_string()), ("Ikat objek ke tulang".to_string(), "autobind".to_string()), ("Library 3D...".to_string(), "library".to_string())]).collect();
+        let add: Vec<(String, String)> = ["Cube", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Lampu matahari", "Kamera"].iter().enumerate().map(|(n, s)| (s.to_string(), format!("add {n}"))).chain([("Lampu titik".to_string(), "add 10".to_string()), ("Air mancur".to_string(), "particles fountain".to_string()), ("Api".to_string(), "particles fire".to_string()), ("Asap".to_string(), "particles smoke".to_string()), ("Hujan".to_string(), "particles rain".to_string()), ("Salju".to_string(), "particles snow".to_string()), ("Ledakan".to_string(), "particles explosion".to_string()), ("Percikan".to_string(), "particles sparks".to_string()), ("Efek Studio".to_string(), "particles studio".to_string()), ("Kerangka manusia".to_string(), "humanoid 3".to_string()), ("Kerangka + jari".to_string(), "humanoid 3 jari".to_string()), ("Ikat objek ke tulang".to_string(), "autobind".to_string()), ("Library 3D...".to_string(), "library".to_string())]).collect();
         let add: Vec<(&str, &str)> = add.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         cmd = menu(ui, at(right - 96.0, 22.0, 40.0, 38.0), "", "Add", false, &add).or(cmd);
         cmd = library_menu(ui, at(right - 190.0, 66.0, 1.0, 1.0)).or(cmd);
@@ -873,6 +925,12 @@ impl App {
     }
 
     fn export(&mut self, kind: &str) {
+        if let Some(base) = kind.strip_suffix("+vfx") {
+            render::FX.with(|f| f.set(render::Fx::cinema()));
+            self.export(base);
+            render::FX.with(|f| f.set(Default::default()));
+            return;
+        }
         let Some(saved) = data("save") else { return };
         if kind == "mp4" {
             // frame 1 sampai keyframe terakhir, maksimal 10 detik
