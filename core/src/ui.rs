@@ -533,7 +533,12 @@ impl App {
                             let c = |s: u32| ((((paint >> s) & 255) as f32 * light + 255.0 * spec).min(255.0)) as u8;
                             Color32::from_rgb(c(16), c(8), c(0))
                         };
-                        let fill = shade(0);
+                        let mut fill = shade(0);
+                        if self.solid {
+                            // mode solid: hitam putih saja
+                            let g = ((fill.r() as u32 * 30 + fill.g() as u32 * 59 + fill.b() as u32 * 11) / 100) as u8;
+                            fill = Color32::from_rgb(g, g, g);
+                        }
                         let axis = {
                             let a = flat.map(f32::abs);
                             if a[0] >= a[1] && a[0] >= a[2] { 0 } else if a[1] >= a[2] { 1 } else { 2 }
@@ -542,7 +547,7 @@ impl App {
                         // segitiga besar dipecah supaya urutan gambarnya tidak salah
                         let w3 = tri.map(|p| world(p, &v));
                         let longest = (0..3).map(|k| (0..3).map(|c| (w3[k][c] - w3[(k + 1) % 3][c]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
-                        let need = (longest / 1.5).max(1.0).log2().ceil().min(3.0) as u8;
+                        let need = if self.items.len() > 150 { 0.0 } else { (longest / 1.5).max(1.0).log2().ceil().min(3.0) } as u8;
                         split(*tri, level.max(need), &mut parts);
                         // lantai (menghadap atas, rendah, terlihat dari atas) digambar duluan, urut tinggi
                         let up = self.view(world(*flat, &turn));
@@ -615,8 +620,31 @@ impl App {
             for d in particles::dots(preset, &v, self.frame as f32) {
                 let (Some(mid), Some(top)) = (self.project(d.pos, rect), self.project([d.pos[0], d.pos[1] + d.radius, d.pos[2]], rect)) else { continue };
                 let r = mid.0.distance(top.0).max(1.5);
+                if sprite.is_none() {
+                    // bulatan lembut: pusat pekat, cincin tengah, tepi transparan
+                    let color = |alpha: f32| {
+                        let c = |k: usize| (d.color[k] * alpha) as u8;
+                        Color32::from_rgba_premultiplied(c(0), c(1), c(2), if d.add { 0 } else { (alpha * 255.0) as u8 })
+                    };
+                    let start = mesh.vertices.len() as u32;
+                    let mut put = |pos: Pos2, color: Color32| mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color });
+                    put(mid.0, color(d.alpha));
+                    for (size, alpha) in [(0.55, d.alpha * 0.75), (1.0, 0.0)] {
+                        for i in 0..14 {
+                            let (sin, cos) = (i as f32 / 14.0 * std::f32::consts::TAU).sin_cos();
+                            put(mid.0 + egui::vec2(cos * r * size, sin * r * size * d.stretch), color(alpha));
+                        }
+                    }
+                    for i in 0..14 {
+                        let (a, b) = (start + 1 + i, start + 1 + (i + 1) % 14);
+                        mesh.add_triangle(start, a, b);
+                        mesh.add_triangle(a, a + 14, b);
+                        mesh.add_triangle(b, a + 14, b + 14);
+                    }
+                    continue;
+                }
                 // kisi kecil; warna per titik diambil dari sprite
-                let n: u32 = if sprite.is_some() { 8 } else { 2 };
+                let n: u32 = 8;
                 let start = mesh.vertices.len() as u32;
                 for y in 0..=n {
                     for x in 0..=n {

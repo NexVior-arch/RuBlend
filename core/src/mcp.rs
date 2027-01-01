@@ -191,7 +191,7 @@ fn tools() -> Vec<Value> {
         tool("delete_keyframe", "Hapus keyframe.", "index:integer:! frame:integer:!"),
         tool("duplicate_object", "Duplikat objek.", "index:integer:!"),
         tool("delete_object", "Hapus objek. Indeks setelahnya bergeser.", "index:integer:!"),
-        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number wireframe:boolean uv_checker:boolean ggx:boolean shadows:boolean dof:number sky:boolean glow:boolean bounce:boolean noise:number bump:number roughness_variation:boolean softbox:boolean cinematic:boolean"),
+        tool("screenshot", "Gambar preview scene dengan tekstur. frame = pose animasi; yaw/pitch (derajat) dan distance mengatur sudut pandang.", "frame:integer yaw:number pitch:number distance:number wireframe:boolean uv_checker:boolean ggx:boolean shadows:boolean dof:number sky:boolean glow:boolean bounce:boolean noise:number bump:number roughness_variation:boolean softbox:boolean cinematic:boolean camera:boolean fog:number motion_blur:boolean"),
         tool("set_group", "Masukkan objek ke grup bernama name. name kosong = keluar grup.", "index:integer:! name:string:!"),
         tool("move_group", "Geser (by) dan perbesar (factor) seluruh grup milik objek index, termasuk keyframe.", "index:integer:! by:vec factor:number"),
         tool("set_modifier", "Array (1..10 salinan sepanjang X, jarak gap) dan mirror X.", "index:integer:! array:integer gap:number mirror:boolean"),
@@ -203,6 +203,8 @@ fn tools() -> Vec<Value> {
         tool("add_humanoid", "Buat kerangka manusia 17 tulang (pinggul, perut, dada, leher, kepala, lengan_atas/lengan_bawah/tangan/paha/betis/kaki _kiri/_kanan). fingers=true menambah 30 tulang jari: jari_{jempol,telunjuk,tengah,manis,kelingking}{1,2,3}_{kiri,kanan}.", "height:number fingers:boolean"),
         tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw). Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:!"),
         tool("subdivide", "Subdivision surface Catmull-Clark: haluskan objek. levels 1..3.", "index:integer:! levels:integer"),
+        tool("find_object", "Cari indeks objek dari namanya (nama tetap, indeks bisa bergeser). Panggil sebelum mengubah objek lama.", "name:string:!"),
+        tool("check_scene", "Cek objek yang saling menimpa serta yang terlalu kecil atau besar. Panggil setelah menyusun scene. Untuk tes animasi, screenshot beberapa frame dengan camera=true.", ""),
         tool("run_script", "Jalankan skrip Rhai untuk membangun scene dengan bebas (loop, rumus, fungsi). Panggil tool lain dengan tool(nama, #{argumen}), hasilnya teks; print() untuk keluaran. Contoh: for x in 0..10 { tool(\"add_object\", #{type: \"cube\"}); tool(\"set_transform\", #{index: x, location: [x * 1.5, 0.0, 0.0]}); } Indeks objek baru ada di hasil tool. Bentuk bebas: susun teks OBJ lalu import_obj. Gagal = semua dibatalkan.", "script:string:!"),
         tool("set_water", "Jadikan objek (mis. plane) permukaan air yang membiaskan benda di belakangnya; bergerak menurut frame. Lihat lewat screenshot.", "index:integer:!"),
         tool("scatter", "Instance scattering: sebar count salinan objek secara acak dalam radius (x,z), dengan putaran dan ukuran acak.", "index:integer:! count:integer:! radius:number:! seed:integer"),
@@ -307,12 +309,32 @@ fn call_content(s: &mut Scene, name: &str, a: &Args) -> Result<Value, String> {
         "screenshot" => {
             let frame = a.get("frame").and_then(Value::as_f64).unwrap_or(0.0) as i64;
             let on = |k: &str| a.get(k).and_then(Value::as_bool) == Some(true);
-            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: on("wireframe"), uv_checker: on("uv_checker"), ggx: on("ggx"), shadows: on("shadows"), sky: on("sky"), glow: on("glow"), bounce: on("bounce"), noise: real(a, "noise", 0.0).clamp(0.0, 1.5), bump: real(a, "bump", 0.0).clamp(0.0, 2.0), rough_var: on("roughness_variation"), softbox: on("softbox"), cinematic: on("cinematic"), dof: real(a, "dof", 0.0).clamp(0.0, 5.0) }));
-            let png = crate::render::png(&s.save(), frame, real(a, "yaw", 40.0), real(a, "pitch", 28.0), real(a, "distance", 0.0), 640, 360);
+            crate::render::FX.with(|f| f.set(crate::render::Fx { wireframe: on("wireframe"), uv_checker: on("uv_checker"), ggx: on("ggx"), shadows: on("shadows"), sky: on("sky"), glow: on("glow"), bounce: on("bounce"), noise: real(a, "noise", 0.0).clamp(0.0, 1.5), bump: real(a, "bump", 0.0).clamp(0.0, 2.0), rough_var: on("roughness_variation"), softbox: on("softbox"), cinematic: on("cinematic"), fog: real(a, "fog", 0.0).clamp(0.0, 3.0), motion_blur: on("motion_blur"), dof: real(a, "dof", 0.0).clamp(0.0, 5.0) }));
+            let data = s.save();
+            // relay membatasi besar balasan: kecilkan gambar bila PNG terlalu besar
+            let mut png = Vec::new();
+            for (w, h) in [(640, 360), (480, 270), (320, 180), (240, 135)] {
+                png = if on("camera") {
+                    crate::render::render(&data, frame, w, h)
+                } else {
+                    crate::render::png(&data, frame, real(a, "yaw", 40.0), real(a, "pitch", 28.0), real(a, "distance", 0.0), w, h)
+                };
+                if png.len() <= 140_000 {
+                    break;
+                }
+            }
             crate::render::FX.with(|f| f.set(Default::default()));
             Ok(json!({"type":"image","data":crate::material::base64(&png),"mimeType":"image/png"}))
         }
         "batch" => batch(s, a).map(|t| json!({"type":"text","text":t})),
+        "find_object" => {
+            let wanted = a.get("name").and_then(Value::as_str).unwrap_or("");
+            let found: Vec<String> = s.save().lines().skip(1).enumerate()
+                .filter_map(|(i, l)| l.split(';').nth(1).filter(|n| n.contains(wanted)).map(|n| format!("{i} {n}")))
+                .take(50).collect();
+            Ok(json!({"type":"text","text":found.join("\n")}))
+        }
+        "check_scene" => Ok(json!({"type":"text","text":crate::render::check(&s.save())})),
         "run_script" => crate::script::run(s, a.get("script").and_then(Value::as_str).unwrap_or("")).map(|t| json!({"type":"text","text":t})),
         _ => call(s, name, a).map(|t| json!({"type":"text","text":t})),
     }
@@ -776,5 +798,31 @@ mod detail_tests {
         crate::render::FX.with(|f| f.set(Default::default()));
         s.set_water(0).unwrap();
         assert_ne!(plain, shot(&s));
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    #[test]
+    fn overlap_is_reported() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        s.add(0).unwrap();
+        assert!(crate::render::check(&s.save()).contains("menimpa: 0"));
+    }
+}
+
+#[cfg(test)]
+mod fog_tests {
+    #[test]
+    fn fog_and_script_fx() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        let shot = || crate::render::png(&s.save(), 0, 30.0, 25.0, 20.0, 160, 90);
+        let plain = shot();
+        crate::render::FX.with(|f| f.set(crate::render::Fx { fog: 2.0, ..Default::default() }));
+        assert_ne!(plain, shot());
+        crate::render::FX.with(|f| f.set(Default::default()));
+        crate::script::run(&mut s, r#"tool("fx_clear", #{});"#).unwrap();
     }
 }

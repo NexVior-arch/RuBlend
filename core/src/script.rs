@@ -28,6 +28,15 @@ pub fn run(s: &mut Scene, code: &str) -> Result<String, String> {
             }
             let value: serde_json::Value = rhai::serde::from_dynamic(&Dynamic::from_map(args))?;
             let args = value.as_object().cloned().unwrap_or_default();
+            if name.starts_with("fx_") {
+                let text = args.get("ops").and_then(serde_json::Value::as_str).unwrap_or("");
+                return match name {
+                    "fx_draw" => crate::app::studio().add(text).map(|n| format!("{n} tahap")),
+                    "fx_undo" => crate::app::studio().undo().map(|_| "OK".to_string()),
+                    "fx_clear" => crate::app::studio().clear().map(|_| "OK".to_string()),
+                    _ => Err(format!("{name} tidak bisa dipakai di script")),
+                }.map_err(Into::into);
+            }
             crate::mcp::call(&mut target.borrow_mut(), name, &args).map_err(|e| format!("{name}: {e}").into())
         });
         let lines = log.clone();

@@ -198,12 +198,12 @@ fn keys(text: &str) -> Vec<crate::rig::Key> {
 
 /// Opsi tambahan untuk screenshot MCP; default mati.
 #[derive(Clone, Copy, Default)]
-pub struct Fx { pub wireframe: bool, pub uv_checker: bool, pub ggx: bool, pub shadows: bool, pub dof: f32, pub sky: bool, pub glow: bool, pub bounce: bool, pub noise: f32, pub bump: f32, pub rough_var: bool, pub softbox: bool, pub cinematic: bool }
+pub struct Fx { pub wireframe: bool, pub uv_checker: bool, pub ggx: bool, pub shadows: bool, pub dof: f32, pub sky: bool, pub glow: bool, pub bounce: bool, pub noise: f32, pub bump: f32, pub rough_var: bool, pub softbox: bool, pub cinematic: bool, pub fog: f32, pub motion_blur: bool }
 
 impl Fx {
     /// Paket siap pakai untuk export "+ VFX".
     pub fn cinema() -> Self {
-        Fx { sky: true, glow: true, shadows: true, softbox: true, bounce: true, ggx: true, cinematic: true, ..Default::default() }
+        Fx { sky: true, glow: true, shadows: true, softbox: true, bounce: true, ggx: true, cinematic: true, motion_blur: true, ..Default::default() }
     }
 }
 
@@ -559,6 +559,52 @@ pub fn render(data: &str, frame: i64, width: usize, height: usize) -> Vec<u8> {
     }
 }
 
+/// Laporan ukuran tiap objek dan pasangan yang saling menimpa (kotak batas, tanpa rig).
+pub fn check(data: &str) -> String {
+    let mut lines = data.lines();
+    let header = lines.next().unwrap_or("");
+    let boxes: Vec<(usize, &str, V, V)> = lines.enumerate().filter_map(|(i, line)| {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for item in items(&format!("{header}\n{line}"), 0) {
+            for p in item.placed.iter().flat_map(|(_, f)| f) {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        (lo[0] <= hi[0]).then(|| (i, line.split(';').nth(1).unwrap_or("?"), lo, hi))
+    }).collect();
+    let size = |lo: &V, hi: &V| (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max);
+    let mut sizes: Vec<f32> = boxes.iter().map(|b| size(&b.2, &b.3)).collect();
+    sizes.sort_by(f32::total_cmp);
+    let median = sizes.get(sizes.len() / 2).copied().unwrap_or(1.0);
+    let mut out = Vec::new();
+    for (i, name, lo, hi) in &boxes {
+        let s = size(lo, hi);
+        if s < median * 0.1 {
+            out.push(format!("terlalu kecil? {i} {name}: {s:.2} (median {median:.2})"));
+        } else if s > median * 10.0 {
+            out.push(format!("terlalu besar? {i} {name}: {s:.2} (median {median:.2})"));
+        }
+    }
+    // menimpa: irisan lebih dari 30% volume objek yang lebih kecil
+    let volume = |lo: &V, hi: &V| (0..3).map(|k| (hi[k] - lo[k]).max(0.0)).product::<f32>();
+    for (a, x) in boxes.iter().enumerate() {
+        for y in &boxes[a + 1..] {
+            let lo: V = std::array::from_fn(|k| x.2[k].max(y.2[k]));
+            let hi: V = std::array::from_fn(|k| x.3[k].min(y.3[k]));
+            let small = volume(&x.2, &x.3).min(volume(&y.2, &y.3));
+            if small > 1e-5 && volume(&lo, &hi) > small * 0.3 {
+                out.push(format!("menimpa: {} {} <-> {} {}", x.0, x.1, y.0, y.1));
+            }
+        }
+    }
+    let total = out.len();
+    out.truncate(60);
+    format!("{} objek, {total} temuan (sebagian bisa wajar, mis. jendela di tembok)\n{}", boxes.len(), out.join("\n"))
+}
+
 /// Script Python untuk Blender: mesh dan warna dasar (tanpa tekstur dan animasi).
 pub fn blender(data: &str) -> String {
     let mut s = String::from("import bpy\n\ndef add(name, verts, faces, color, rough, metal):\n    me = bpy.data.meshes.new(name)\n    me.from_pydata(verts, [], faces)\n    ob = bpy.data.objects.new(name, me)\n    bpy.context.collection.objects.link(ob)\n    m = bpy.data.materials.new(name)\n    m.use_nodes = True\n    n = m.node_tree.nodes['Principled BSDF']\n    n.inputs['Base Color'].default_value = color\n    n.inputs['Roughness'].default_value = rough\n    n.inputs['Metallic'].default_value = metal\n    me.materials.append(m)\n\n");
@@ -595,7 +641,14 @@ pub fn png(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize
 
 #[allow(clippy::too_many_arguments)]
 fn draw(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize, height: usize, target: Option<V>) -> Vec<u8> {
-    encode(&pixels(data, frame, yaw, pitch, dist, width, height, target), width, height)
+    let mut out = pixels(data, frame, yaw, pitch, dist, width, height, target);
+    // motion blur: campur dengan frame sebelumnya
+    if FX.with(|f| f.get()).motion_blur && frame > 1 {
+        for (a, b) in out.iter_mut().zip(pixels(data, frame - 1, yaw, pitch, dist, width, height, target)) {
+            *a = ((*a as u16 + b as u16) / 2) as u8;
+        }
+    }
+    encode(&out, width, height)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -873,6 +926,19 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                     pix[i] = out;
                 }
             }
+        }
+    }
+    // kabut: makin jauh dari titik fokus makin pudar
+    if fx.fog > 0.0 {
+        for (p, z) in pix.iter_mut().zip(&depth) {
+            if *z <= 0.0 { continue; }
+            let mix = ((1.0 / z - cam.dist * 0.8) * fx.fog * 0.08).clamp(0.0, 0.9);
+            let mut out = 0xff00_0000;
+            for (s, haze) in [(16, 185.0), (8, 205.0), (0, 225.0)] {
+                let c = ((*p >> s) & 255) as f32;
+                out |= ((c + (haze - c) * mix) as u32) << s;
+            }
+            *p = out;
         }
     }
     // depth of field: blur makin besar makin jauh dari titik fokus kamera
