@@ -323,6 +323,30 @@ impl Scene {
         self.with_mesh(i, |m| (0..levels.clamp(1, 3)).try_for_each(|_| m.subdivide()))
     }
 
+    pub fn roughen(&mut self, i: usize, amount: f32) -> Result<(), String> {
+        self.with_mesh(i, |m| { m.roughen(amount); Ok(()) })
+    }
+
+    pub fn simplify(&mut self, i: usize, cell: f32) -> Result<(), String> {
+        self.with_mesh(i, |m| m.simplify(cell))
+    }
+
+    pub fn field(&self, i: usize, n: usize) -> Result<String, String> {
+        self.check(i)?;
+        Ok(self.objects[i].fields.get(n).cloned().unwrap_or_default())
+    }
+
+    pub fn set_field(&mut self, i: usize, n: usize, value: String) -> Result<(), String> {
+        self.check(i)?;
+        self.remember();
+        let fields = &mut self.objects[i].fields;
+        if fields.len() <= n {
+            fields.resize(n + 1, String::new());
+        }
+        fields[n] = value;
+        Ok(())
+    }
+
     pub fn move_points(&mut self, i: usize, ids: &[usize], by: [f32; 3]) -> Result<(), String> {
         self.with_mesh(i, |m| m.move_points(ids, by))
     }

@@ -406,3 +406,42 @@ mod subdivide_tests {
         assert_eq!((m.faces.len(), m.points.len()), (24, 26));
     }
 }
+
+impl Mesh {
+    /// Permukaan jadi kasar/penyok: geser tiap titik secara acak (hasil tetap sama tiap kali).
+    pub fn roughen(&mut self, amount: f32) {
+        for (i, p) in self.points.iter_mut().enumerate() {
+            for (k, x) in p.iter_mut().enumerate() {
+                let h = ((i * 3 + k) as u32).wrapping_mul(0x9E37_79B1).wrapping_mul(0x85EB_CA6B) >> 16;
+                *x += (h as f32 / 65535.0 - 0.5) * amount;
+            }
+        }
+    }
+
+    /// Kurangi polygon: titik dalam satu sel berukuran `cell` digabung.
+    pub fn simplify(&mut self, cell: f32) -> Result<(), String> {
+        let mut seen = std::collections::BTreeMap::new();
+        let mut points = Vec::new();
+        let map: Vec<usize> = self.points.iter().map(|p| {
+            *seen.entry(p.map(|x| (x / cell).round() as i64)).or_insert_with(|| {
+                points.push(*p);
+                points.len() - 1
+            })
+        }).collect();
+        let faces: Vec<Vec<usize>> = self.faces.iter().filter_map(|f| {
+            let mut out: Vec<usize> = Vec::new();
+            for &i in f {
+                if !out.contains(&map[i]) {
+                    out.push(map[i]);
+                }
+            }
+            (out.len() >= 3).then_some(out)
+        }).collect();
+        if faces.len() < 4 {
+            return Err("terlalu disederhanakan, kecilkan nilainya".into());
+        }
+        self.points = points;
+        self.faces = faces;
+        Ok(())
+    }
+}

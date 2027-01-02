@@ -73,7 +73,7 @@ public class RustUi extends NativeActivity{
     try{byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)o.write(buf,0,n);}finally{in.close();o.close();}
     hasil("pesan\nAudio ditambahkan");
    }else if(kode==3){
-    final android.net.Uri tujuan=data.getData();hasil("pesan\nMembuat video...");
+    final android.net.Uri tujuan=data.getData();final android.app.ProgressDialog tunggu=android.app.ProgressDialog.show(this,"Export video","Menyusun MP4 dan audio...",true,false);
     new Thread(){public void run(){
      String pesan="Video tersimpan";
      try{
@@ -81,7 +81,7 @@ public class RustUi extends NativeActivity{
       java.io.InputStream in=new java.io.FileInputStream(tmp);java.io.OutputStream o=getContentResolver().openOutputStream(tujuan);
       try{byte[] b=new byte[65536];int n;while((n=in.read(b))>0)o.write(b,0,n);}finally{in.close();o.close();tmp.delete();}
      }catch(Exception e){pesan="Gagal: "+String.valueOf(e.getMessage()).replace('\n',' ');}
-     final String p=pesan;runOnUiThread(new Runnable(){public void run(){hasil("pesan\n"+p);}});
+     final String p=pesan;runOnUiThread(new Runnable(){public void run(){tunggu.dismiss();hasil("pesan\n"+p);}});
     }}.start();
    }else if(kode==2){
     java.io.OutputStream o=getContentResolver().openOutputStream(data.getData());

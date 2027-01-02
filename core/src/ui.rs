@@ -6,6 +6,9 @@ use crate::material::base64;
 use crate::rig::{self, Bone, Mat};
 use crate::particles;
 use crate::render;
+
+type Job = (u32, u32, String, std::path::PathBuf, render::Fx);
+thread_local!(static JOB: std::cell::RefCell<Option<Job>> = Default::default());
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 use std::collections::HashMap;
 
@@ -468,7 +471,8 @@ impl App {
         let ctx = ui.ctx().clone();
         let (bones, mats) = self.skeleton();
         // (jarak, titik layar, warna, uv, tekstur) lalu diurutkan dari jauh ke dekat
-        let mut faces: Vec<(((u8, f32), f32), [Pos2; 3], Color32, [Pos2; 3], Option<egui::TextureId>)> = Vec::new();
+        let mut faces: Vec<(((u8, f32), f32), [Pos2; 3], [Color32; 3], [Pos2; 3], Option<egui::TextureId>)> = Vec::new();
+        let smooth: std::collections::HashSet<usize> = self.last.lines().skip(1).enumerate().filter(|(_, l)| l.split(';').nth(15) == Some("1")).map(|(i, _)| i).collect();
         let mut outline = Vec::new();
         for n in 0..self.items.len() {
             let (kind, mesh, tex) = {
@@ -510,7 +514,16 @@ impl App {
             let (tris, edges) = &self.geo[&key];
             // edit mode bekerja di bentuk diam
             let bind = if self.em.is_some() { "" } else { it.bind.as_str() };
-            let level = if tris.len() > 400 { 0 } else if tris.len() > 60 { u8::from(!self.solid) } else if texture.is_none() { 2 } else { 3 };
+            let soft = smooth.contains(&n);
+            let mut shared: std::collections::HashMap<[i32; 3], Vec<V>> = Default::default();
+            if soft {
+                for (tri, _, flat) in tris {
+                    for &p in tri {
+                        shared.entry(render::spot_key(p)).or_default().push(*flat);
+                    }
+                }
+            }
+            let level = if soft { 0 } else if tris.len() > 400 { 0 } else if tris.len() > 60 { u8::from(!self.solid) } else if texture.is_none() { 2 } else { 3 };
             for copy in 0..it.array.clamp(1, 10) {
                 for side in 0..(1 + it.mirror as u32) {
                     let mut v = base;
@@ -534,6 +547,16 @@ impl App {
                             Color32::from_rgb(c(16), c(8), c(0))
                         };
                         let mut fill = shade(0);
+                        // smooth: warna dihitung per titik lalu digradasi
+                        let corners = soft.then(|| tri.map(|p| {
+                            let q = self.view(world(render::blend_normal(shared.get(&render::spot_key(p)), *flat), &turn));
+                            let q = if q[2] < 0.0 { q.map(|x| -x) } else { q };
+                            let light = 0.38 + 0.62 * (-0.4 * q[0] + 0.65 * q[1] + 0.65 * q[2]).max(0.0);
+                            let paint = average.unwrap_or(it.color);
+                            let c = |s: u32| (((paint >> s) & 255) as f32 * light).min(255.0) as u8;
+                            let (r, g, b) = (c(16), c(8), c(0));
+                            if self.solid { let g = ((r as u32 * 30 + g as u32 * 59 + b as u32 * 11) / 100) as u8; Color32::from_gray(g) } else { Color32::from_rgb(r, g, b) }
+                        }));
                         if self.solid {
                             // mode solid: hitam putih saja
                             let g = ((fill.r() as u32 * 30 + fill.g() as u32 * 59 + fill.b() as u32 * 11) / 100) as u8;
@@ -547,7 +570,7 @@ impl App {
                         // segitiga besar dipecah supaya urutan gambarnya tidak salah
                         let w3 = tri.map(|p| world(p, &v));
                         let longest = (0..3).map(|k| (0..3).map(|c| (w3[k][c] - w3[(k + 1) % 3][c]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
-                        let need = if self.items.len() > 150 { 0.0 } else { (longest / 1.5).max(1.0).log2().ceil().min(3.0) } as u8;
+                        let need = if soft || self.items.len() > 150 { 0.0 } else { (longest / 1.5).max(1.0).log2().ceil().min(3.0) } as u8;
                         split(*tri, level.max(need), &mut parts);
                         // lantai (menghadap atas, rendah, terlihat dari atas) digambar duluan, urut tinggi
                         let up = self.view(world(*flat, &turn));
@@ -566,7 +589,7 @@ impl App {
                                 pos2((x + 1.0) * 0.5 * it.tile, (y + 1.0) * 0.5 * it.tile)
                             });
                             let depth = (screen[0].1 + screen[1].1 + screen[2].1) / 3.0;
-                            faces.push(((layer, depth), [screen[0].0, screen[1].0, screen[2].0], fill, uv, texture));
+                            faces.push(((layer, depth), [screen[0].0, screen[1].0, screen[2].0], corners.unwrap_or([fill; 3]), uv, texture));
                         }
                         if n == self.selected || self.wire {
                             // garis biru hanya dari sisi yang menghadap kamera
@@ -603,7 +626,7 @@ impl App {
                 let start = mesh.vertices.len() as u32;
                 for k in 0..3 {
                     let uv = if texture.is_some() { uv[k] } else { egui::epaint::WHITE_UV };
-                    mesh.vertices.push(egui::epaint::Vertex { pos: points[k], uv, color: *fill });
+                    mesh.vertices.push(egui::epaint::Vertex { pos: points[k], uv, color: fill[k] });
                 }
                 mesh.add_triangle(start, start + 1, start + 2);
             }
@@ -616,7 +639,7 @@ impl App {
             if let Some(k) = f.get(6).and_then(|t| rig::sample(&rig::parse_keys(t), self.frame as f32)) { v = k; }
             let spec = f.get(12).copied().unwrap_or("");
             let preset = spec.split(':').next().unwrap_or("");
-            let sprite = (preset == "studio").then(particles::studio_sprite);
+            let sprite = particles::read_sprite(f.get(13).copied().unwrap_or("")).or_else(|| (preset == "studio").then(particles::studio_sprite));
             let mut mesh = egui::Mesh::default();
             let material = f.get(2).and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).unwrap_or(0xb8b8b8);
             for mut d in particles::dots(spec, &v, self.frame as f32, &rig::parse_keys(f.get(6).copied().unwrap_or(""))) {
@@ -955,6 +978,30 @@ impl App {
         }
     }
 
+    fn export_step(&mut self, ctx: &egui::Context) {
+        let Some((next, last, saved, folder, fx)) = JOB.with(|j| j.borrow_mut().take()) else { return };
+        render::FX.with(|f| f.set(fx));
+        let ok = data(&format!("png {next}\n{saved}")).and_then(|s| decode_base64(&s)).is_some_and(|png| std::fs::write(folder.join(format!("{next:04}.png")), png).is_ok());
+        render::FX.with(|f| f.set(Default::default()));
+        let mut cancel = false;
+        egui::Window::new("Export video").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("Merender frame {next} dari {last}"));
+            ui.add(egui::ProgressBar::new(next as f32 / last as f32).show_percentage().desired_width(320.0));
+            cancel = ui.button("Batal").clicked();
+        });
+        if cancel {
+            self.message = "export dibatalkan".into();
+        } else if !ok {
+            self.message = "gagal merender video".into();
+        } else if next < last {
+            JOB.with(|j| *j.borrow_mut() = Some((next + 1, last, saved, folder, fx)));
+            ctx.request_repaint();
+        } else {
+            let stem = self.file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            (self.host)("ekspor", "rublend.mp4", &stem);
+        }
+    }
+
     fn export(&mut self, kind: &str) {
         if let Some(base) = kind.strip_suffix("+vfx") {
             render::FX.with(|f| f.set(render::Fx::cinema()));
@@ -969,12 +1016,8 @@ impl App {
             let Some(root) = self.file.as_ref().and_then(|f| f.parent()).and_then(|f| f.parent()) else { return };
             let folder = root.join("frames");
             let _ = std::fs::remove_dir_all(&folder);
-            let ok = last > 0 && std::fs::create_dir_all(&folder).is_ok() && (1..=last).all(|n| {
-                data(&format!("png {n}\n{saved}")).and_then(|s| decode_base64(&s)).is_some_and(|png| std::fs::write(folder.join(format!("{n:04}.png")), png).is_ok())
-            });
-            if ok {
-                let stem = self.file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                (self.host)("ekspor", "rublend.mp4", &stem);
+            if last > 0 && std::fs::create_dir_all(&folder).is_ok() {
+                JOB.with(|j| *j.borrow_mut() = Some((1, last, saved, folder, render::FX.with(|f| f.get()))));
             } else {
                 self.message = "gagal: butuh animasi (keyframe) dulu".into();
             }
@@ -1440,6 +1483,7 @@ impl eframe::App for App {
             return;
         }
         self.sync(ctx);
+        self.export_step(ctx);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
             let screen = ui.max_rect();
             let (w, h) = (screen.width(), screen.height());

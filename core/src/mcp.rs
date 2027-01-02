@@ -187,7 +187,7 @@ fn tools() -> Vec<Value> {
         tool("set_tiling", "Atur ulangan tekstur 0.25..6.", "index:integer:! tiling:number:!"),
         tool("save_material", "Simpan material objek ke daftar.", "index:integer:! name:string:!"),
         tool("delete_material", "Hapus material simpanan.", "name:string:!"),
-        tool("set_keyframe", "Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu. curve = gerak menuju keyframe berikutnya: smooth, linear, step, ease_in, ease_out.", "index:integer:! frame:integer:! location:vec rotation:vec scale:vec curve:string"),
+        tool("set_keyframe", "Simpan keyframe di frame tertentu (24 fps). Transform yang diisi dipakai untuk frame itu. curve = gerak menuju keyframe berikutnya: smooth, linear, step, ease_in, ease_out, anticipate (ancang-ancang), overshoot (sentakan lewat lalu kembali), bounce.", "index:integer:! frame:integer:! location:vec rotation:vec scale:vec curve:string"),
         tool("delete_keyframe", "Hapus keyframe.", "index:integer:! frame:integer:!"),
         tool("duplicate_object", "Duplikat objek.", "index:integer:!"),
         tool("delete_object", "Hapus objek. Indeks setelahnya bergeser.", "index:integer:!"),
@@ -201,13 +201,19 @@ fn tools() -> Vec<Value> {
         tool("loop_cut", "Edit mode: potongan melingkar mulai dari garis antara titik a dan b.", "index:integer:! a:integer:! b:integer:!"),
         tool("add_bones", "Buat banyak tulang sekaligus (sampai 2000). Tiap item: {name, head:[x,y,z], tail:[x,y,z], parent (nama, kosong = akar)}. y ke atas.", "bones:list:!"),
         tool("add_humanoid", "Buat kerangka manusia 17 tulang (pinggul, perut, dada, leher, kepala, lengan_atas/lengan_bawah/tangan/paha/betis/kaki _kiri/_kanan). fingers=true menambah 30 tulang jari: jari_{jempol,telunjuk,tengah,manis,kelingking}{1,2,3}_{kiri,kanan}.", "height:number fingers:boolean"),
-        tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw), trail (ekor mengikuti gerak emitter; gabungkan dengan follow_bone). amount = pengali jumlah, speed = pengali kecepatan, start/end = frame aktif. Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:! amount:number speed:number start:integer end:integer"),
+        tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw), trail (ekor mengikuti gerak emitter; gabungkan dengan follow_bone). amount = pengali jumlah, speed = pengali kecepatan, start/end = frame aktif, fade = lama memudar (frame). Untuk trail: speed = panjang ekor, scale z = lebar, set_material = warna. Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:! amount:number speed:number start:integer end:integer fade:integer"),
         tool("subdivide", "Subdivision surface Catmull-Clark: haluskan objek. levels 1..3.", "index:integer:! levels:integer"),
         tool("find_object", "Cari indeks objek dari namanya (nama tetap, indeks bisa bergeser). Panggil sebelum mengubah objek lama.", "name:string:!"),
         tool("check_scene", "Cek objek yang saling menimpa serta yang terlalu kecil atau besar. Panggil setelah menyusun scene. Untuk tes animasi, screenshot beberapa frame dengan camera=true.", ""),
         tool("contact_sheet", "Cek GERAKAN: beberapa frame (maks 8) dalam satu gambar, urut kiri ke kanan lalu bawah. camera=true memakai kamera scene.", "frames:vec:! camera:boolean yaw:number pitch:number distance:number"),
         tool("follow_bone", "Constraint (dipanggang jadi keyframe): objek menempel di ujung tulang selama frame start..end. Mis. emitter trail di tangan.", "index:integer:! bone:string:! start:integer:! end:integer:!"),
         tool("snap_to_ground", "Turunkan/naikkan objek supaya bagian terbawahnya menempel lantai y=0.", "index:integer:!"),
+        tool("fx_keep", "Simpan kanvas Studio Efek saat ini sebagai sprite milik emitter particles (preset studio atau trail). Tersimpan di project; tiap emitter bisa beda gambar.", "index:integer:!"),
+        tool("set_material_key", "Keyframe opacity (0..1) dan emissive (0..2, menyala) objek. Tampak di screenshot dan video.", "index:integer:! frame:integer:! opacity:number emissive:number"),
+        tool("roughen", "Buat permukaan kasar/penyok.", "index:integer:! amount:number:!"),
+        tool("simplify", "Kurangi polygon (low poly). cell = jarak titik yang digabung, mis. 0.3.", "index:integer:! cell:number:!"),
+        tool("set_mirror", "Jadikan permukaan datar (plane lantai, air) memantulkan scene. strength 0..1. Lihat lewat screenshot atau video.", "index:integer:! strength:number"),
+        tool("set_smooth", "Smooth shading: bola, silinder, karakter tidak terlihat kotak-kotak. Untuk siluet lebih bulat, subdivide dulu. on=false mematikan.", "index:integer:! on:boolean"),
         tool("run_script", "Jalankan skrip Rhai untuk membangun scene dengan bebas (loop, rumus, fungsi). Panggil tool lain dengan tool(nama, #{argumen}), hasilnya teks; print() untuk keluaran. Contoh: for x in 0..10 { tool(\"add_object\", #{type: \"cube\"}); tool(\"set_transform\", #{index: x, location: [x * 1.5, 0.0, 0.0]}); } Indeks objek baru ada di hasil tool. Bentuk bebas: susun teks OBJ lalu import_obj. Gagal = semua dibatalkan.", "script:string:!"),
         tool("set_water", "Jadikan objek (mis. plane) permukaan air yang membiaskan benda di belakangnya; bergerak menurut frame. Lihat lewat screenshot.", "index:integer:!"),
         tool("scatter", "Instance scattering: sebar count salinan objek secara acak dalam radius (x,z), dengan putaran dan ukuran acak.", "index:integer:! count:integer:! radius:number:! seed:integer"),
@@ -440,7 +446,7 @@ pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         "set_particles" => {
             let i = num(a, "index")? as usize;
             let preset = a.get("preset").and_then(Value::as_str).unwrap_or("");
-            let spec = format!("{preset}:{},{},{},{}", real(a, "amount", 1.0), real(a, "speed", 1.0), real(a, "start", 0.0), real(a, "end", 0.0));
+            let spec = format!("{preset}:{},{},{},{},{}", real(a, "amount", 1.0), real(a, "speed", 1.0), real(a, "start", 0.0), real(a, "end", 0.0), real(a, "fade", 0.0));
             s.set_preset(i, &spec)?;
             return Ok("Preset partikel dipasang".into());
         }
@@ -470,7 +476,7 @@ pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
             return Ok(format!("{count} salinan disebar"));
         }
         "two_bone_ik" => {
-            let frame = num(a, "frame")? as u32;
+            let frame = (num(a, "frame")? as u32).max(1); // frame 0 = pose diam
             let name = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             let goal: Vec<f32> = a.get("target").and_then(Value::as_array).ok_or("target wajib [x,y,z]")?.iter().filter_map(|v| v.as_f64().map(|x| x as f32)).collect();
             if goal.len() != 3 { return Err("target wajib [x,y,z]".into()); }
@@ -574,12 +580,49 @@ pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         }
         "undo" => return run(s, "undo").map(|r| format!("undo: {r}")),
         "set_transform" | "set_material" | "apply_material" | "create_material" | "set_tiling" | "save_material"
-        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" | "subdivide" | "follow_bone" | "snap_to_ground" => {}
+        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" | "subdivide" | "follow_bone" | "snap_to_ground" | "fx_keep" | "set_material_key" | "roughen" | "simplify" | "set_mirror" | "set_smooth" => {}
         _ => return Err("tool tidak dikenal".into()),
     }
     let i = num(a, "index")?;
     exists(s, i)?;
     match name {
+        "fx_keep" => {
+            s.set_field(i as usize, 13, crate::particles::keep_sprite())?;
+            return Ok("Sprite disimpan di emitter".into());
+        }
+        "set_material_key" => {
+            let frame = num(a, "frame")? as u32;
+            let old = s.field(i as usize, 14)?;
+            let mut parts = old.split('|').map(String::from);
+            let mut out = [parts.next().unwrap_or_default(), parts.next().unwrap_or_default()];
+            for (n, key) in ["opacity", "emissive"].iter().enumerate() {
+                let Some(value) = a.get(*key).and_then(Value::as_f64) else { continue };
+                let mut keys: std::collections::BTreeMap<u32, String> = out[n].split(',').filter_map(|k| k.split_once(':')).filter_map(|(f, v)| Some((f.parse().ok()?, v.to_string()))).collect();
+                keys.insert(frame, value.to_string());
+                out[n] = keys.iter().map(|(f, v)| format!("{f}:{v}")).collect::<Vec<_>>().join(",");
+            }
+            s.set_field(i as usize, 14, out.join("|"))?;
+            return Ok("Keyframe material disimpan".into());
+        }
+        "roughen" => {
+            s.to_mesh(i as usize)?;
+            s.roughen(i as usize, real(a, "amount", 0.2).clamp(0.0, 10.0))?;
+            return Ok("Permukaan dikasarkan".into());
+        }
+        "simplify" => {
+            s.to_mesh(i as usize)?;
+            s.simplify(i as usize, real(a, "cell", 0.3).clamp(0.01, 100.0))?;
+            return Ok("Polygon dikurangi".into());
+        }
+        "set_mirror" => {
+            s.set_field(i as usize, 12, format!("mirror:{}", real(a, "strength", 0.5).clamp(0.05, 1.0)))?;
+            return Ok("Permukaan memantulkan".into());
+        }
+        "set_smooth" => {
+            let on = a.get("on").and_then(Value::as_bool) != Some(false);
+            s.set_field(i as usize, 15, if on { "1".into() } else { String::new() })?;
+            return Ok("Smooth shading diatur".into());
+        }
         "follow_bone" => {
             let i = i as usize;
             let bone = a.get("bone").and_then(Value::as_str).unwrap_or("");
@@ -907,5 +950,48 @@ mod follow_tests {
         assert!(crate::render::lowest(&s.save(), 0).unwrap().abs() < 0.01);
         assert!(crate::particles::dots("trail:1,1,2,0", &[0.0; 9], 1.0, &[]).is_empty());
         assert!(s.save().contains("trail:"));
+    }
+}
+
+#[cfg(test)]
+mod material_key_tests {
+    #[test]
+    fn opacity_sprite_and_mesh_tools() {
+        let mut s = crate::scene::Scene::new();
+        s.add(1).unwrap();
+        let mut call = |n: &str, v: serde_json::Value| super::call(&mut s, n, v.as_object().unwrap()).unwrap();
+        call("set_material_key", serde_json::json!({"index":0,"frame":1,"opacity":1.0}));
+        call("set_material_key", serde_json::json!({"index":0,"frame":10,"opacity":0.1,"emissive":1.0}));
+        call("roughen", serde_json::json!({"index":0,"amount":0.2}));
+        call("simplify", serde_json::json!({"index":0,"cell":0.3}));
+        let shot = |f| crate::render::png(&s.save(), f, 30.0, 25.0, 7.0, 160, 90);
+        assert_ne!(shot(1), shot(10));
+        assert_eq!(crate::particles::read_sprite(&crate::particles::keep_sprite()).unwrap().len(), 4096);
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    #[test]
+    fn mirror_reflects() {
+        let mut s = crate::scene::Scene::new();
+        crate::script::run(&mut s, r#"tool("add_object", #{type: "plane"}); tool("set_transform", #{index: 0, scale: [4, 1, 4]}); tool("add_object", #{type: "cube"}); tool("set_transform", #{index: 1, location: [0, 1, 0]});"#).unwrap();
+        let shot = |s: &crate::scene::Scene| crate::render::png(&s.save(), 0, 30.0, 35.0, 10.0, 160, 90);
+        let plain = shot(&s);
+        s.set_field(0, 12, "mirror:0.8".into()).unwrap();
+        assert_ne!(plain, shot(&s));
+    }
+}
+
+#[cfg(test)]
+mod smooth_tests {
+    #[test]
+    fn smooth_changes_sphere() {
+        let mut s = crate::scene::Scene::new();
+        s.add(1).unwrap();
+        let shot = |s: &crate::scene::Scene| crate::render::png(&s.save(), 0, 30.0, 25.0, 5.0, 160, 90);
+        let flat = shot(&s);
+        s.set_field(0, 15, "1".into()).unwrap();
+        assert_ne!(flat, shot(&s));
     }
 }

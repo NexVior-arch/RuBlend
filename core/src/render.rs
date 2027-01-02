@@ -69,6 +69,10 @@ struct Item {
     /// (sisi lokal, sisi di dunia setelah array/mirror/tulang)
     placed: Vec<(Face, Face)>,
     rough: f32,
+    smooth: bool,
+    sprite: String,
+    opacity: f32,
+    glow: f32,
     track: String,
     shapes: String,
     metal: f32,
@@ -120,6 +124,11 @@ fn items(data: &str, frame: i64) -> Vec<Item> {
             placed: Vec::new(),
             shapes: f.get(12).copied().unwrap_or("").to_string(),
             track: f.get(6).copied().unwrap_or("").to_string(),
+            sprite: f.get(13).copied().unwrap_or("").to_string(),
+            // kolom 15: "frame:opacity,...|frame:emissive,..."
+            opacity: material_key(f.get(14).copied().unwrap_or(""), 0, frame, 1.0),
+            glow: material_key(f.get(14).copied().unwrap_or(""), 1, frame, 0.0),
+            smooth: f.get(15) == Some(&"1"),
             rough: f[3].parse().unwrap_or(0.5),
             metal: f[4].parse().unwrap_or(0.0),
             kind: f[0].parse().ok()?,
@@ -225,6 +234,7 @@ fn noise3(p: V) -> f32 {
 fn fbm(p: V) -> f32 {
     noise3(p) * 0.65 + noise3(p.map(|x| x * 2.7)) * 0.35
 }
+thread_local!(static REFLECT: std::cell::Cell<Option<f32>> = Default::default());
 thread_local!(pub static FX: std::cell::Cell<Fx> = Default::default());
 
 const SHADOW: usize = 512;
@@ -265,6 +275,11 @@ fn shadow_map(items: &[Item], dir: V, mid: V, radius: f32) -> (Vec<f32>, impl Fn
     (map, to)
 }
 
+fn material_key(text: &str, part: usize, frame: i64, fallback: f32) -> f32 {
+    let keys: Vec<(u32, f32)> = text.split('|').nth(part).unwrap_or("").split(',').filter_map(|k| k.split_once(':')).filter_map(|(f, v)| Some((f.parse().ok()?, v.parse().ok()?))).collect();
+    if keys.is_empty() { fallback } else { crate::shape::weight(&keys, frame as f32) }
+}
+
 fn world(p: V, v: &[f32; 9]) -> V {
     let (mut x, mut y, mut z) = (p[0] * v[6], p[1] * v[7], p[2] * v[8]);
     let (s, c) = v[3].to_radians().sin_cos();
@@ -277,6 +292,23 @@ fn world(p: V, v: &[f32; 9]) -> V {
 }
 
 /// Normal Newell: tetap benar walau dua titik berimpit (kutub bola).
+/// Kunci posisi, supaya titik yang sama di sisi berbeda berbagi normal.
+pub fn spot_key(p: V) -> [i32; 3] {
+    p.map(|x| (x * 1000.0).round() as i32)
+}
+
+/// Normal halus: rata-rata sisi tetangga yang sudutnya di bawah 50 derajat (sudut tajam tetap tajam).
+pub fn blend_normal(list: Option<&Vec<V>>, face: V) -> V {
+    let mut sum = [0.0f32; 3];
+    for n in list.into_iter().flatten() {
+        if n[0] * face[0] + n[1] * face[1] + n[2] * face[2] > 0.64 {
+            sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+        }
+    }
+    let len = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if len < 1e-6 { face } else { sum.map(|x| x / len) }
+}
+
 fn normal(f: &[V]) -> V {
     let mut n = [0.0f32; 3];
     for (i, a) in f.iter().enumerate() {
@@ -711,9 +743,32 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
         h: height * 2,
     };
     let (w, h) = (cam.w, cam.h);
+    // pantulan: gambar sekali lagi dengan scene dibalik terhadap bidang cermin (kamera sama)
+    let mirrored = |i: &Item| i.shapes.starts_with("mirror");
+    let flip = REFLECT.with(|r| r.get());
+    let mut reflection = None;
+    if flip.is_none() {
+        let plane = items.iter().filter(|i| mirrored(i)).flat_map(|i| i.placed.iter().flat_map(|f| f.1.iter().map(|p| p[1]))).reduce(f32::max);
+        if let Some(y) = plane {
+            REFLECT.with(|r| r.set(Some(y)));
+            reflection = Some(pixels(data, frame, yaw, pitch, dist, width, height, target));
+            REFLECT.with(|r| r.set(None));
+        }
+    }
+    let mut items = items;
+    if let Some(y) = flip {
+        items.retain(|i| !mirrored(i));
+        for item in &mut items {
+            item.placed.retain(|f| f.1.iter().map(|p| p[1]).sum::<f32>() / f.1.len() as f32 > y - 0.01);
+            for p in item.placed.iter_mut().flat_map(|f| f.1.iter_mut()) {
+                p[1] = 2.0 * y - p[1];
+            }
+        }
+    }
+    let mut mask = vec![0.0f32; w * h];
     // air digambar terakhir supaya yang di bawahnya sudah ada
     let mut items = items;
-    items.sort_by_key(|i| i.shapes == "water");
+    items.sort_by_key(|i| (i.opacity < 1.0, i.shapes == "water"));
     let fx = FX.with(|f| f.get());
     let shadow = fx.shadows.then(|| shadow_map(&items, sun(&items).unwrap_or([0.4, 0.8, 0.5]), [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0), radius));
     let mut pix = vec![BG; w * h];
@@ -759,6 +814,16 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
         lamps.push((cam.view([e.v[0], e.v[1] + 0.5 * e.v[7].abs(), e.v[2]]), [power, power * 0.55, power * 0.2]));
     }
     for it in &items {
+        let mut shared: std::collections::HashMap<[i32; 3], Vec<V>> = Default::default();
+        if it.smooth {
+            for (_, points) in &it.placed {
+                let mut n = normal(&points.iter().map(|&p| cam.view(p)).collect::<Vec<_>>());
+                if n[2] < 0.0 { n = n.map(|x| -x); }
+                for &p in points {
+                    shared.entry(spot_key(p)).or_default().push(n);
+                }
+            }
+        }
         let tex = textures.entry(it.tex.clone()).or_insert_with(|| crate::material::rgb(&it.tex));
         for (face, points) in &it.placed {
             let Some(scr) = points.iter().map(|&p| cam.project(p)).collect::<Option<Vec<V>>>() else { continue };
@@ -770,18 +835,12 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
             let light = 0.35 + 0.65 * (key[0] * n[0] + key[1] * n[1] + key[2] * n[2]).max(0.0);
             let mid: V = std::array::from_fn(|k| view.iter().map(|p| p[k]).sum::<f32>() / view.len() as f32);
             let mut light: V = [light; 3];
-            for (pos, color) in &lamps {
-                let d: V = std::array::from_fn(|k| pos[k] - mid[k]);
-                let d2: f32 = d.iter().map(|x| x * x).sum();
-                let facing = (d.iter().zip(n).map(|(a, b)| a * b).sum::<f32>() / d2.sqrt().max(1e-4)).max(0.0);
-                for k in 0..3 {
-                    light[k] += color[k] * facing / (1.0 + 0.15 * d2);
-                }
-            }
             let uv = uvs(face, it.tile);
+            let corners: Vec<V> = if it.smooth { points.iter().map(|&p| blend_normal(shared.get(&spot_key(p)), n)).collect() } else { Vec::new() };
             if fx.softbox {
                 light = light.map(|l| l * 0.75 + 0.06);
             }
+            light = light.map(|l| l + it.glow * 1.5);
             // pantulan tiruan: biru dari langit di atas, hangat dari tanah di bawah
             if fx.bounce {
                 let (a, o) = (cam.view([0.0, 1.0, 0.0]), cam.view([0.0, 0.0, 0.0]));
@@ -844,6 +903,23 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                             tint = 0xffffffff;
                         }
                         let mut lit = light;
+                        if it.smooth {
+                            let soft: V = std::array::from_fn(|c| (u * corners[k[0]][c] * a[2] + v * corners[k[1]][c] * b[2] + t * corners[k[2]][c] * zc) / z);
+                            let dot = |m: V| (key[0] * m[0] + key[1] * m[1] + key[2] * m[2]).max(0.0);
+                            let change = 0.65 * (dot(soft) - dot(n));
+                            lit = lit.map(|l| (l + change).max(0.0));
+                        }
+                        if !lamps.is_empty() {
+                            let seen = cam.view(std::array::from_fn(|c| (u * points[k[0]][c] * a[2] + v * points[k[1]][c] * b[2] + t * points[k[2]][c] * zc) / z));
+                            for (pos, color) in &lamps {
+                                let d: V = std::array::from_fn(|c| pos[c] - seen[c]);
+                                let d2: f32 = d.iter().map(|x| x * x).sum();
+                                let facing = (d.iter().zip(n).map(|(a, b)| a * b).sum::<f32>() / d2.sqrt().max(1e-4)).max(0.0);
+                                for c in 0..3 {
+                                    lit[c] += color[c] * facing / (1.0 + 0.15 * d2);
+                                }
+                            }
+                        }
                         let mut visible = 1.0;
                         if let Some((map, to)) = &shadow {
                             let world: V = std::array::from_fn(|c| (u * points[k[0]][c] * a[2] + v * points[k[1]][c] * b[2] + t * points[k[2]][c] * zc) / z);
@@ -885,19 +961,45 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                             }
                             color = [16, 8, 0].iter().fold(0xff00_0000, |o, s| o | ((((color >> s) & 255) as f32 * gain).clamp(0.0, 255.0) as u32) << s);
                         }
+                        if it.opacity < 1.0 {
+                            let a2 = it.opacity.max(0.0);
+                            color = [16, 8, 0].iter().fold(0xff00_0000, |o, s| {
+                                let (new, old) = (((color >> s) & 255) as f32, ((pix[at] >> s) & 255) as f32);
+                                o | ((old + (new - old) * a2) as u32) << s
+                            });
+                        }
                         pix[at] = color;
+                        mask[at] = it.shapes.strip_prefix("mirror:").and_then(|x| x.parse().ok()).unwrap_or(0.0);
                     }
                 }
             }
         }
     }
+    if let Some(image) = &reflection {
+        for (i, p) in pix.iter_mut().enumerate() {
+            if mask[i] <= 0.0 { continue; }
+            let from = ((i / w / 2) * width + i % w / 2) * 3;
+            let mut out = 0xff00_0000;
+            for (k, s) in [16, 8, 0].into_iter().enumerate() {
+                let old = ((*p >> s) & 255) as f32;
+                out |= ((old + (image[from + k] as f32 - old) * mask[i]) as u32) << s;
+            }
+            *p = out;
+        }
+    }
     // langit gradasi di area kosong
     if fx.sky {
-        for (y, row) in pix.chunks_mut(w).enumerate() {
-            let t = (y as f32 / h as f32 * 1.6).min(1.0);
+        let (a, o) = (cam.view([0.0, 1.0, 0.0]), cam.view([0.0, 0.0, 0.0]));
+        let (ux, uy) = (a[0] - o[0], a[1] - o[1]);
+        let len = (ux * ux + uy * uy).sqrt().max(1e-4);
+        for (i, p) in pix.iter_mut().enumerate() {
+            let (dx, dy) = ((i % w) as f32 - w as f32 / 2.0, (i / w) as f32 - h as f32 / 2.0);
+            // jarak ke "bawah" menurut arah atas dunia di layar
+            let down = (-dx * ux + dy * uy) / len;
+            let t = ((down / h as f32 + 0.5) * 1.6).clamp(0.0, 1.0);
             let mix = |top: f32, low: f32| (top + (low - top) * t) as u32;
             let color = 0xff00_0000 | mix(70.0, 190.0) << 16 | mix(125.0, 215.0) << 8 | mix(200.0, 235.0);
-            for p in row.iter_mut().filter(|p| **p == BG) {
+            if *p == BG {
                 *p = color;
             }
         }
@@ -937,10 +1039,11 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
     // partikel: bulatan lembut, diuji kedalaman, dari yang terjauh
     for it in items.iter().filter(|i| i.kind == 11) {
         let preset = it.shapes.split(':').next().unwrap_or("");
-        let sprite = (preset == "studio").then(crate::particles::studio_sprite);
+        let sprite = crate::particles::read_sprite(&it.sprite).or_else(|| (preset == "studio").then(crate::particles::studio_sprite));
         let mut dots: Vec<(V, crate::particles::Dot)> = crate::particles::dots(&it.shapes, &it.v, frame.max(1) as f32, &crate::rig::parse_keys(&it.track))
-            .into_iter().filter_map(|d| Some((cam.project(d.pos)?, d))).collect();
+            .into_iter().filter_map(|mut d| { if let Some(y) = flip { d.pos[1] = 2.0 * y - d.pos[1]; } Some((cam.project(d.pos)?, d)) }).collect();
         dots.sort_by(|a, b| a.0[2].total_cmp(&b.0[2]));
+        let wispy = sprite.is_none() && ["fire", "smoke", "explosion"].iter().any(|p| preset == *p);
         for (at, mut d) in dots {
             d.color = crate::particles::tint(d.color, it.color);
             let rx = (d.radius * h as f32 * 1.3 * at[2]).max(1.0);
@@ -950,7 +1053,11 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
                     let i = y * w + x;
                     if depth[i] > at[2] { continue; }
                     let t = crate::particles::texel(sprite.as_deref(), (x as f32 - at[0]) / rx, (y as f32 - at[1]) / ry);
-                    let alpha = d.alpha * t[3];
+                    let mut alpha = d.alpha * t[3];
+                    if wispy {
+                        // benih diambil dari posisi supaya serat tidak berkedip saat urutan berubah
+                        alpha *= crate::particles::wisp((x as f32 - at[0]) / rx, (y as f32 - at[1]) / ry, d.pos[0] * 5.0 + d.pos[2] * 3.0);
+                    }
                     if alpha <= 0.004 { continue; }
                     let old = pix[i];
                     let mut out = 0xff00_0000;

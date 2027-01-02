@@ -28,7 +28,7 @@ pub fn write(shapes: &[Shape]) -> String {
 }
 
 /// Bobot di sebuah frame; linear antar keyframe.
-fn weight(keys: &[(u32, f32)], frame: f32) -> f32 {
+pub fn weight(keys: &[(u32, f32)], frame: f32) -> f32 {
     let Some(next) = keys.iter().position(|k| k.0 as f32 >= frame) else { return keys.last().map_or(0.0, |k| k.1) };
     if next == 0 {
         return keys[0].1;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub type V = [f32; 3];
 /// (frame, transform, kurva menuju keyframe berikutnya = indeks CURVES)
 pub type Key = (u32, [f32; 9], u8);
-pub const CURVES: [&str; 5] = ["smooth", "linear", "step", "ease_in", "ease_out"];
+pub const CURVES: [&str; 8] = ["smooth", "linear", "step", "ease_in", "ease_out", "anticipate", "overshoot", "bounce"];
 
 /// "12:angka" atau "12@2:angka|". Format lama tetap terbaca.
 pub fn parse_keys(text: &str) -> Vec<Key> {
@@ -33,7 +33,16 @@ pub fn sample(keys: &[Key], frame: f32) -> Option<[f32; 9]> {
     let t = (frame - a.0 as f32) / span;
     let (t2, t3) = (t * t, t * t * t);
     if a.2 != 0 {
-        let t = match a.2 { 1 => t, 2 => 0.0, 3 => t2, 4 => t * (2.0 - t), _ => t };
+        let t = match a.2 { 1 => t, 2 => 0.0, 3 => t2, 4 => t * (2.0 - t),
+            // mundur dulu baru maju
+            5 => t * t * (2.7 * t - 1.7),
+            // lewat sedikit lalu kembali
+            6 => 1.0 + 2.7 * (t - 1.0).powi(3) + 1.7 * (t - 1.0).powi(2),
+            7 => {
+                let (u, base) = match t { x if x < 0.364 => (x, 0.0), x if x < 0.727 => (x - 0.545, 0.75), x if x < 0.909 => (x - 0.818, 0.9375), x => (x - 0.955, 0.984) };
+                7.5625 * u * u + base
+            }
+            _ => t };
         return Some(std::array::from_fn(|c| a.1[c] + (b.1[c] - a.1[c]) * t));
     }
     Some(std::array::from_fn(|c| {
@@ -245,6 +254,18 @@ mod tests {
         assert!(at(2.0) < 0.5, "awal harus pelan");
         for i in 0..200 {
             assert!((0.0..=10.001).contains(&at(1.0 + i as f32 * 0.1)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod curve_extra_tests {
+    #[test]
+    fn new_curves_start_and_end_correctly() {
+        for c in 5..8u8 {
+            let keys = [(0u32, [0.0f32; 9], c), (100, [1.0; 9], 0)];
+            assert!(super::sample(&keys, 0.0).unwrap()[0].abs() < 0.01);
+            assert!((super::sample(&keys, 99.99).unwrap()[0] - 1.0).abs() < 0.05, "{c}");
         }
     }
 }
