@@ -201,10 +201,13 @@ fn tools() -> Vec<Value> {
         tool("loop_cut", "Edit mode: potongan melingkar mulai dari garis antara titik a dan b.", "index:integer:! a:integer:! b:integer:!"),
         tool("add_bones", "Buat banyak tulang sekaligus (sampai 2000). Tiap item: {name, head:[x,y,z], tail:[x,y,z], parent (nama, kosong = akar)}. y ke atas.", "bones:list:!"),
         tool("add_humanoid", "Buat kerangka manusia 17 tulang (pinggul, perut, dada, leher, kepala, lengan_atas/lengan_bawah/tangan/paha/betis/kaki _kiri/_kanan). fingers=true menambah 30 tulang jari: jari_{jempol,telunjuk,tengah,manis,kelingking}{1,2,3}_{kiri,kanan}.", "height:number fingers:boolean"),
-        tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw). Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:!"),
+        tool("set_particles", "Ganti jenis objek particles: fountain, fire, smoke, rain, snow, explosion, sparks, studio (sprite = kanvas Studio Efek, buat dulu dengan fx_draw), trail (ekor mengikuti gerak emitter; gabungkan dengan follow_bone). amount = pengali jumlah, speed = pengali kecepatan, start/end = frame aktif. Scale x = sebaran, y = tinggi, z = ukuran. Cek dengan screenshot di beberapa frame.", "index:integer:! preset:string:! amount:number speed:number start:integer end:integer"),
         tool("subdivide", "Subdivision surface Catmull-Clark: haluskan objek. levels 1..3.", "index:integer:! levels:integer"),
         tool("find_object", "Cari indeks objek dari namanya (nama tetap, indeks bisa bergeser). Panggil sebelum mengubah objek lama.", "name:string:!"),
         tool("check_scene", "Cek objek yang saling menimpa serta yang terlalu kecil atau besar. Panggil setelah menyusun scene. Untuk tes animasi, screenshot beberapa frame dengan camera=true.", ""),
+        tool("contact_sheet", "Cek GERAKAN: beberapa frame (maks 8) dalam satu gambar, urut kiri ke kanan lalu bawah. camera=true memakai kamera scene.", "frames:vec:! camera:boolean yaw:number pitch:number distance:number"),
+        tool("follow_bone", "Constraint (dipanggang jadi keyframe): objek menempel di ujung tulang selama frame start..end. Mis. emitter trail di tangan.", "index:integer:! bone:string:! start:integer:! end:integer:!"),
+        tool("snap_to_ground", "Turunkan/naikkan objek supaya bagian terbawahnya menempel lantai y=0.", "index:integer:!"),
         tool("run_script", "Jalankan skrip Rhai untuk membangun scene dengan bebas (loop, rumus, fungsi). Panggil tool lain dengan tool(nama, #{argumen}), hasilnya teks; print() untuk keluaran. Contoh: for x in 0..10 { tool(\"add_object\", #{type: \"cube\"}); tool(\"set_transform\", #{index: x, location: [x * 1.5, 0.0, 0.0]}); } Indeks objek baru ada di hasil tool. Bentuk bebas: susun teks OBJ lalu import_obj. Gagal = semua dibatalkan.", "script:string:!"),
         tool("set_water", "Jadikan objek (mis. plane) permukaan air yang membiaskan benda di belakangnya; bergerak menurut frame. Lihat lewat screenshot.", "index:integer:!"),
         tool("scatter", "Instance scattering: sebar count salinan objek secara acak dalam radius (x,z), dengan putaran dan ukuran acak.", "index:integer:! count:integer:! radius:number:! seed:integer"),
@@ -334,6 +337,23 @@ fn call_content(s: &mut Scene, name: &str, a: &Args) -> Result<Value, String> {
                 .take(50).collect();
             Ok(json!({"type":"text","text":found.join("\n")}))
         }
+        "contact_sheet" => {
+            let frames: Vec<i64> = a.get("frames").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_f64().map(|x| x as i64)).take(8).collect()).unwrap_or_default();
+            if frames.is_empty() {
+                return Err("frames wajib, mis. [1,6,12,18]".into());
+            }
+            let view = (a.get("camera").and_then(Value::as_bool) != Some(true))
+                .then(|| (real(a, "yaw", 40.0), real(a, "pitch", 28.0), real(a, "distance", 0.0)));
+            let data = s.save();
+            let mut png = Vec::new();
+            for (w, h) in [(240, 135), (160, 90)] {
+                png = crate::render::sheet(&data, &frames, view, w, h);
+                if png.len() <= 140_000 {
+                    break;
+                }
+            }
+            Ok(json!({"type":"image","data":crate::material::base64(&png),"mimeType":"image/png"}))
+        }
         "check_scene" => Ok(json!({"type":"text","text":crate::render::check(&s.save())})),
         "run_script" => crate::script::run(s, a.get("script").and_then(Value::as_str).unwrap_or("")).map(|t| json!({"type":"text","text":t})),
         _ => call(s, name, a).map(|t| json!({"type":"text","text":t})),
@@ -419,7 +439,9 @@ pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         }
         "set_particles" => {
             let i = num(a, "index")? as usize;
-            s.set_preset(i, a.get("preset").and_then(Value::as_str).unwrap_or(""))?;
+            let preset = a.get("preset").and_then(Value::as_str).unwrap_or("");
+            let spec = format!("{preset}:{},{},{},{}", real(a, "amount", 1.0), real(a, "speed", 1.0), real(a, "start", 0.0), real(a, "end", 0.0));
+            s.set_preset(i, &spec)?;
             return Ok("Preset partikel dipasang".into());
         }
         "set_water" => {
@@ -552,12 +574,47 @@ pub(crate) fn call(s: &mut Scene, name: &str, a: &Args) -> Res {
         }
         "undo" => return run(s, "undo").map(|r| format!("undo: {r}")),
         "set_transform" | "set_material" | "apply_material" | "create_material" | "set_tiling" | "save_material"
-        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" | "subdivide" => {}
+        | "move_vertex" | "loop_cut" | "list_faces" | "edit_face" | "set_modifier" | "set_group" | "move_group" | "bind" | "set_keyframe" | "delete_keyframe" | "duplicate_object" | "delete_object" | "subdivide" | "follow_bone" | "snap_to_ground" => {}
         _ => return Err("tool tidak dikenal".into()),
     }
     let i = num(a, "index")?;
     exists(s, i)?;
     match name {
+        "follow_bone" => {
+            let i = i as usize;
+            let bone = a.get("bone").and_then(Value::as_str).unwrap_or("");
+            let (start, end) = (num(a, "start")? as u32, num(a, "end")? as u32);
+            let data = s.save();
+            for frame in start..=end.min(start + 600) {
+                let mut bones = s.bones();
+                for b in &mut bones {
+                    let keys = data.lines().filter_map(|l| {
+                        let f: Vec<&str> = l.split(';').collect();
+                        (f.first() == Some(&"9") && f.get(1) == Some(&b.name.as_str())).then(|| crate::rig::parse_keys(f.get(6).unwrap_or(&"")))
+                    }).next().unwrap_or_default();
+                    if let Some(pose) = crate::rig::sample(&keys, frame as f32) {
+                        b.pose = pose;
+                    }
+                }
+                let b = bones.iter().find(|b| b.name == bone).ok_or(format!("tulang {bone} tidak ada"))?;
+                let p = crate::rig::deform(&format!("b:{bone}"), &bones, &crate::rig::matrices(&bones), b.tail);
+                let mut t = s.transform_of(i)?;
+                t[..3].copy_from_slice(&p);
+                let text: Vec<String> = t.iter().map(f32::to_string).collect();
+                run(s, &format!("set {i} {}", text.join(" ")))?;
+                run(s, &format!("key {i} {frame}"))?;
+            }
+            return Ok("Keyframe mengikuti tulang dibuat".into());
+        }
+        "snap_to_ground" => {
+            let i = i as usize;
+            let low = crate::render::lowest(&s.save(), i).ok_or("objek tidak punya bentuk")?;
+            let mut t = s.transform_of(i)?;
+            t[1] -= low;
+            let text: Vec<String> = t.iter().map(f32::to_string).collect();
+            run(s, &format!("set {i} {}", text.join(" ")))?;
+            return Ok(format!("Digeser {:.3}", -low));
+        }
         "subdivide" => {
             s.to_mesh(i as usize)?;
             s.subdivide(i as usize, a.get("levels").and_then(Value::as_u64).unwrap_or(1) as usize)?;
@@ -824,5 +881,31 @@ mod fog_tests {
         assert_ne!(plain, shot());
         crate::render::FX.with(|f| f.set(Default::default()));
         crate::script::run(&mut s, r#"tool("fx_clear", #{});"#).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    #[test]
+    fn sheet_and_tint() {
+        let mut s = crate::scene::Scene::new();
+        s.add(0).unwrap();
+        let png = crate::render::sheet(&s.save(), &[1, 2, 3, 4, 5], None, 80, 45);
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 320);
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 90);
+        assert_eq!(crate::particles::tint([200., 100., 0.], 0xff0000ff)[0], 0.0);
+        crate::script::run(&mut s, r#"print(tool("check_scene", #{}));"#).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    #[test]
+    fn follow_ground_trail() {
+        let mut s = crate::scene::Scene::new();
+        crate::script::run(&mut s, r#"tool("add_object", #{type: "cube"}); tool("snap_to_ground", #{index: 0}); tool("add_object", #{type: "particles"}); tool("add_humanoid", #{}); tool("follow_bone", #{index: 1, bone: "tangan_kiri", start: 1, end: 5}); tool("set_particles", #{index: 1, preset: "trail", start: 2});"#).unwrap();
+        assert!(crate::render::lowest(&s.save(), 0).unwrap().abs() < 0.01);
+        assert!(crate::particles::dots("trail:1,1,2,0", &[0.0; 9], 1.0, &[]).is_empty());
+        assert!(s.save().contains("trail:"));
     }
 }

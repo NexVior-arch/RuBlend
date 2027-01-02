@@ -767,7 +767,7 @@ impl Scene {
 
     pub fn set_preset(&mut self, i: usize, preset: &str) -> Result<(), String> {
         self.check(i)?;
-        if self.objects[i].fields[0] != "11" || !crate::particles::PRESETS.contains(&preset) {
+        if self.objects[i].fields[0] != "11" || !crate::particles::PRESETS.contains(&preset.split(':').next().unwrap_or("")) {
             return Err(format!("perlu objek particles dan preset: {}", crate::particles::PRESETS.join(", ")));
         }
         let fields = &mut self.objects[i].fields;

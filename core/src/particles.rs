@@ -1,6 +1,6 @@
 //! Partikel: dihitung dari nomor frame (hasil selalu sama), digambar sebagai bulatan lembut.
 
-pub const PRESETS: [&str; 8] = ["fountain", "fire", "smoke", "rain", "snow", "explosion", "sparks", "studio"];
+pub const PRESETS: [&str; 9] = ["fountain", "fire", "smoke", "rain", "snow", "explosion", "sparks", "studio", "trail"];
 
 pub struct Dot {
     pub pos: [f32; 3],
@@ -13,8 +13,27 @@ pub struct Dot {
     pub stretch: f32,
 }
 
+/// Warna material emitter (selain abu-abu bawaan) mengganti rona partikel, terangnya tetap.
+pub fn tint(color: [f32; 3], material: u32) -> [f32; 3] {
+    if material & 0xff_ffff == 0xb8b8b8 {
+        return color;
+    }
+    let bright = color[0].max(color[1]).max(color[2]) / 255.0;
+    [16, 8, 0].map(|s| ((material >> s) & 255) as f32 * bright)
+}
+
 /// v: transform emitter. Scale x = sebaran, y = tinggi, z = ukuran.
-pub fn dots(preset: &str, v: &[f32; 9], frame: f32) -> Vec<Dot> {
+/// spec: "preset" atau "preset:jumlah,kecepatan,mulai,selesai" (selesai 0 = terus). keys: gerak emitter, untuk trail.
+pub fn dots(spec: &str, v: &[f32; 9], frame: f32, keys: &[crate::rig::Key]) -> Vec<Dot> {
+    let (preset, params) = spec.split_once(':').unwrap_or((spec, ""));
+    let mut p = params.split(',').map(|x| x.parse::<f32>().ok());
+    let mut next = |fallback: f32| p.next().flatten().unwrap_or(fallback);
+    let (amount, speed, start, end) = (next(1.0).clamp(0.05, 4.0), next(1.0).clamp(0.05, 8.0), next(0.0), next(0.0));
+    if frame < start || (end > 0.0 && frame > end) {
+        return Vec::new();
+    }
+    let real_frame = frame;
+    let frame = (frame - start) * speed;
     let (count, life) = match preset {
         "fire" => (260, 28.0),
         "smoke" => (140, 72.0),
@@ -23,10 +42,11 @@ pub fn dots(preset: &str, v: &[f32; 9], frame: f32) -> Vec<Dot> {
         "explosion" => (320, 48.0),
         "sparks" => (160, 30.0),
         "studio" => (40, 48.0),
+        "trail" => (90, 10.0),
         _ => (300, 40.0),
     };
     let (spread, height, size) = (v[6].abs(), v[7].abs(), v[8].abs());
-    (0..count).map(|n: u32| {
+    (0..(count as f32 * amount) as u32).map(|n: u32| {
         let rnd = |salt: u32| {
             let mut x = n.wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA6B);
             x = (x ^ (x >> 16)).wrapping_mul(0x7FEB_352D);
@@ -55,13 +75,20 @@ pub fn dots(preset: &str, v: &[f32; 9], frame: f32) -> Vec<Dot> {
             }
             "sparks" => (ring(t * spread * 2.5 * (0.3 + rnd(5)), height * (5.0 * t * (0.4 + rnd(6)) - 5.0 * t * t)), 0.025,
                 mix([255., 250., 200.], [255., 90., 0.], t), 1.0 - t * t, true, 2.5),
+            // ekor: tiap titik berada di posisi emitter beberapa frame lalu
+            "trail" => {
+                let age = n as f32 / (90.0 * amount) * life;
+                let past = crate::rig::sample(keys, real_frame - age).unwrap_or(*v);
+                let k = 1.0 - age / life;
+                ([past[0] - v[0], past[1] - v[1], past[2] - v[2]], 0.18 * k, [255., 230., 170.], 0.5 * k, true, 1.0)
+            }
             "studio" => (ring(r * spread + t * 0.3 * spread, t * height * 2.0), 0.35 * (0.5 + t), [255.; 3], 1.0 - t, true, 1.0),
             _ => (ring(t * spread * (0.6 + rnd(5) * 0.6), height * 5.0 * t * (1.0 - t * 0.9) * (0.8 + rnd(6) * 0.3)), 0.04,
                 mix([225., 245., 255.], [90., 160., 230.], t), 0.85 - 0.5 * t, false, 1.6),
         };
         // ikut rotasi (x, y, z) dan posisi emitter
         let mut p = local;
-        for (axis, (a, b)) in [(1, 2), (2, 0), (0, 1)].into_iter().enumerate() {
+        for (axis, (a, b)) in [(1, 2), (2, 0), (0, 1)].into_iter().enumerate().filter(|_| preset != "trail") {
             let (s, c) = v[3 + axis].to_radians().sin_cos();
             let (x, y) = (p[a], p[b]);
             p[a] = x * c - y * s;
@@ -96,7 +123,7 @@ pub fn studio_sprite() -> Vec<u8> {
 mod tests {
     #[test]
     fn every_preset_renders_and_moves() {
-        for preset in super::PRESETS.iter().filter(|p| **p != "studio") {
+        for preset in super::PRESETS.iter().filter(|p| !matches!(**p, "studio" | "trail")) {
             let mut s = crate::scene::Scene::new();
             let i = s.add(11).unwrap();
             s.set_preset(i, preset).unwrap();

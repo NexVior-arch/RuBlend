@@ -69,6 +69,7 @@ struct Item {
     /// (sisi lokal, sisi di dunia setelah array/mirror/tulang)
     placed: Vec<(Face, Face)>,
     rough: f32,
+    track: String,
     shapes: String,
     metal: f32,
     kind: usize,
@@ -118,6 +119,7 @@ fn items(data: &str, frame: i64) -> Vec<Item> {
             bind: f.get(11).copied().unwrap_or("").to_string(),
             placed: Vec::new(),
             shapes: f.get(12).copied().unwrap_or("").to_string(),
+            track: f.get(6).copied().unwrap_or("").to_string(),
             rough: f[3].parse().unwrap_or(0.5),
             metal: f[4].parse().unwrap_or(0.0),
             kind: f[0].parse().ok()?,
@@ -559,6 +561,40 @@ pub fn render(data: &str, frame: i64, width: usize, height: usize) -> Vec<u8> {
     }
 }
 
+/// Titik terendah sebuah objek (tanpa rig).
+pub fn lowest(data: &str, index: usize) -> Option<f32> {
+    let mut lines = data.lines();
+    let header = lines.next()?;
+    let line = lines.nth(index)?;
+    items(&format!("{header}\n{line}"), 0).iter().flat_map(|i| i.placed.iter().flat_map(|f| f.1.iter().map(|p| p[1]))).min_by(f32::total_cmp)
+}
+
+/// Contact sheet: beberapa frame dalam satu gambar (4 kolom, urut kiri ke kanan).
+pub fn sheet(data: &str, frames: &[i64], camera: Option<(f32, f32, f32)>, width: usize, height: usize) -> Vec<u8> {
+    let cols = frames.len().min(4).max(1);
+    let (w, h) = (cols * width, frames.len().div_ceil(cols) * height);
+    let mut out = Vec::new();
+    for (n, &frame) in frames.iter().enumerate() {
+        let tile = match camera {
+            Some((yaw, pitch, dist)) => pixels(data, frame, yaw, pitch, dist, width, height, None),
+            None => match items(data, frame).iter().find(|i| i.kind == 7) {
+                Some(c) => {
+                    let dist = c.v[..3].iter().map(|x| x * x).sum::<f32>().sqrt().max(1.0);
+                    pixels(data, frame, c.v[4], c.v[3], dist, width, height, Some([0.0; 3]))
+                }
+                None => pixels(data, frame, 40.0, 28.0, 0.0, width, height, None),
+            },
+        };
+        let size = tile.len() / (width * height);
+        out.resize(w * h * size, 0);
+        for y in 0..height {
+            let at = ((n / cols * height + y) * w + n % cols * width) * size;
+            out[at..at + width * size].copy_from_slice(&tile[y * width * size..(y + 1) * width * size]);
+        }
+    }
+    encode(&out, w, h)
+}
+
 /// Laporan ukuran tiap objek dan pasangan yang saling menimpa (kotak batas, tanpa rig).
 pub fn check(data: &str) -> String {
     let mut lines = data.lines();
@@ -715,7 +751,7 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
     // api dan ledakan ikut menerangi sekitarnya
     for e in items.iter().filter(|i| i.kind == 11) {
         let t = frame.max(1) as f32;
-        let power = match e.shapes.as_str() {
+        let power = match e.shapes.split(':').next().unwrap_or("") {
             "fire" => 0.4 + 0.08 * (t * 1.7).sin() + 0.05 * (t * 4.1).sin(),
             "explosion" => 1.8 * (1.0 - (t % 48.0) / 24.0).max(0.0),
             _ => continue,
@@ -900,12 +936,13 @@ fn pixels(data: &str, frame: i64, yaw: f32, pitch: f32, dist: f32, width: usize,
     }
     // partikel: bulatan lembut, diuji kedalaman, dari yang terjauh
     for it in items.iter().filter(|i| i.kind == 11) {
-        let preset = it.shapes.as_str();
+        let preset = it.shapes.split(':').next().unwrap_or("");
         let sprite = (preset == "studio").then(crate::particles::studio_sprite);
-        let mut dots: Vec<(V, crate::particles::Dot)> = crate::particles::dots(preset, &it.v, frame.max(1) as f32)
+        let mut dots: Vec<(V, crate::particles::Dot)> = crate::particles::dots(&it.shapes, &it.v, frame.max(1) as f32, &crate::rig::parse_keys(&it.track))
             .into_iter().filter_map(|d| Some((cam.project(d.pos)?, d))).collect();
         dots.sort_by(|a, b| a.0[2].total_cmp(&b.0[2]));
-        for (at, d) in dots {
+        for (at, mut d) in dots {
+            d.color = crate::particles::tint(d.color, it.color);
             let rx = (d.radius * h as f32 * 1.3 * at[2]).max(1.0);
             let ry = rx * d.stretch;
             for y in (at[1] - ry).max(0.0) as usize..((at[1] + ry).max(0.0) as usize + 1).min(h) {

@@ -614,10 +614,13 @@ impl App {
             let f: Vec<&str> = line.split(';').collect();
             let Some(mut v) = f.get(5).map(|t| { let mut v = [0.0f32; 9]; for (i, x) in t.split(',').take(9).enumerate() { v[i] = x.parse().unwrap_or(0.0); } v }) else { continue };
             if let Some(k) = f.get(6).and_then(|t| rig::sample(&rig::parse_keys(t), self.frame as f32)) { v = k; }
-            let preset = f.get(12).copied().unwrap_or("");
+            let spec = f.get(12).copied().unwrap_or("");
+            let preset = spec.split(':').next().unwrap_or("");
             let sprite = (preset == "studio").then(particles::studio_sprite);
             let mut mesh = egui::Mesh::default();
-            for d in particles::dots(preset, &v, self.frame as f32) {
+            let material = f.get(2).and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).unwrap_or(0xb8b8b8);
+            for mut d in particles::dots(spec, &v, self.frame as f32, &rig::parse_keys(f.get(6).copied().unwrap_or(""))) {
+                d.color = particles::tint(d.color, material);
                 let (Some(mid), Some(top)) = (self.project(d.pos, rect), self.project([d.pos[0], d.pos[1] + d.radius, d.pos[2]], rect)) else { continue };
                 let r = mid.0.distance(top.0).max(1.5);
                 if sprite.is_none() {

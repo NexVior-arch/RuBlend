@@ -4,7 +4,7 @@ use crate::scene::Scene;
 use rhai::{Dynamic, Engine, EvalAltResult, Map};
 use std::{cell::RefCell, rc::Rc};
 
-const MAX_CALLS: usize = 2000;
+const MAX_CALLS: usize = 10_000;
 
 pub fn run(s: &mut Scene, code: &str) -> Result<String, String> {
     let mark = s.checkpoint();
@@ -28,6 +28,9 @@ pub fn run(s: &mut Scene, code: &str) -> Result<String, String> {
             }
             let value: serde_json::Value = rhai::serde::from_dynamic(&Dynamic::from_map(args))?;
             let args = value.as_object().cloned().unwrap_or_default();
+            if name == "check_scene" {
+                return Ok(crate::render::check(&target.borrow().save()));
+            }
             if name.starts_with("fx_") {
                 let text = args.get("ops").and_then(serde_json::Value::as_str).unwrap_or("");
                 return match name {
